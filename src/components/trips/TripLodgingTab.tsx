@@ -60,6 +60,21 @@ function formatNextDayLabel(isoDate: string): string {
   return next ? formatNightLabel(next) : isoDate;
 }
 
+type TransitDisplayItem =
+  | {
+      dateISO: string;
+      source: 'transporte';
+      meio: TransitNight['meio'];
+      label: string;
+    }
+  | {
+      dateISO: string;
+      source: 'manual';
+      meio: TransitNight['meio'];
+      label: string;
+      manualEntry: TransitNight;
+    };
+
 export function TripLodgingTab({
   trip,
   lodgings,
@@ -92,15 +107,16 @@ export function TripLodgingTab({
   const totalTripNights = coverage.totalNights;
   const uncoveredNights = coverage.uncoveredNights;
 
-  const transitItems = useMemo(() => {
-    const autoItems = coverage.transitNights.filter((t) => t.source === 'transporte');
-    const manualItems: Array<{
-      dateISO: string;
-      source: 'manual';
-      meio: TransitNight['meio'];
-      label: string;
-      manualEntry: TransitNight;
-    }> = (trip.noitesEmTransito ?? []).map((entry) => ({
+  const transitItems = useMemo<TransitDisplayItem[]>(() => {
+    const autoItems: TransitDisplayItem[] = coverage.transitNights
+      .filter((t) => t.source === 'transporte')
+      .map((t) => ({
+        dateISO: t.dateISO,
+        source: 'transporte',
+        meio: t.meio,
+        label: t.label,
+      }));
+    const manualItems: TransitDisplayItem[] = (trip.noitesEmTransito ?? []).map((entry) => ({
       dateISO: entry.data,
       source: 'manual',
       meio: entry.meio,

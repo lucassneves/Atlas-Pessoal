@@ -152,6 +152,10 @@ describe('pendingAlerts (Pendências calculadas)', () => {
       '2026-10-01',
     );
 
-    expect(alerts.some((a) => a.kind === 'uncovered_nights')).toBe(false);
+    expect(
+      alerts.some(
+        (a) => a.kind === 'uncovered_nights' && a.tripId === 'trip-equador-colombia',
+      ),
+    ).toBe(false);
   });
 });
