@@ -10,12 +10,15 @@ import {
   Plus,
   Search,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   COUNTRY_STATUS_META,
   COUNTRY_STATUS_ORDER,
   addCountryWish,
+  deleteCity,
+  restoreCity,
   updateCityStatus,
   updateCountryStatus,
   updateSubdivisionStatus,
@@ -104,6 +107,45 @@ function StatusSegmentedControl({
         );
       })}
     </div>
+  );
+}
+
+function CityListItem({
+  city,
+  onStatusChange,
+  onDelete,
+}: {
+  city: City;
+  onStatusChange: (city: City, next: CountryStatus) => void;
+  onDelete: (city: City) => void;
+}) {
+  return (
+    <li className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs">
+      <span className="min-w-0 font-medium text-[var(--text-primary)] truncate">{city.nome}</span>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <select
+          aria-label={`Status de ${city.nome}`}
+          value={city.status}
+          onChange={(e) => onStatusChange(city, e.target.value as CountryStatus)}
+          className="rounded-lg border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-2 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer"
+        >
+          {COUNTRY_STATUS_ORDER.map((status) => (
+            <option key={status} value={status}>
+              {COUNTRY_STATUS_META[status].shortLabel}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => onDelete(city)}
+          aria-label={`Excluir cidade ${city.nome}`}
+          title="Excluir cidade"
+          className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-red-500/10 hover:text-red-600 cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -196,6 +238,28 @@ export function AtlasSidePanel({
     });
   };
 
+  const handleDeleteCity = async (city: City) => {
+    const snapshot = await deleteCity(city.id);
+    if (!snapshot) return;
+
+    const message =
+      snapshot.deletedDestinations.length > 0
+        ? `Cidade "${snapshot.city.nome}" excluída (removida de ${snapshot.deletedDestinations.length} destino(s) de viagem).`
+        : `Cidade "${snapshot.city.nome}" excluída.`;
+
+    toast(message, {
+      duration: 8000,
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          void restoreCity(snapshot).then(() => {
+            toast.success(`Cidade "${snapshot.city.nome}" restaurada.`);
+          });
+        },
+      },
+    });
+  };
+
   // Visão: Detalhe da subdivisão (estado BR ou nação UK)
   if (selectedSubdivision && countryForSubdivision) {
     const subCities = cities.filter((c) => c.subdivisionId === selectedSubdivision.id);
@@ -256,26 +320,12 @@ export function AtlasSidePanel({
           ) : (
             <ul className="space-y-1.5">
               {subCities.map((city) => (
-                <li
+                <CityListItem
                   key={city.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
-                >
-                  <span className="font-medium text-[var(--text-primary)] truncate">
-                    {city.nome}
-                  </span>
-                  <select
-                    aria-label={`Status de ${city.nome}`}
-                    value={city.status}
-                    onChange={(e) => void handleCityStatusChange(city, e.target.value as CountryStatus)}
-                    className="rounded-lg border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-2 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {COUNTRY_STATUS_ORDER.map((status) => (
-                      <option key={status} value={status}>
-                        {COUNTRY_STATUS_META[status].shortLabel}
-                      </option>
-                    ))}
-                  </select>
-                </li>
+                  city={city}
+                  onStatusChange={(c, next) => void handleCityStatusChange(c, next)}
+                  onDelete={(c) => void handleDeleteCity(c)}
+                />
               ))}
             </ul>
           )}
@@ -477,26 +527,12 @@ export function AtlasSidePanel({
           ) : (
             <ul className="space-y-1.5">
               {countryCities.map((city) => (
-                <li
+                <CityListItem
                   key={city.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
-                >
-                  <span className="font-medium text-[var(--text-primary)] truncate">
-                    {city.nome}
-                  </span>
-                  <select
-                    aria-label={`Status de ${city.nome}`}
-                    value={city.status}
-                    onChange={(e) => void handleCityStatusChange(city, e.target.value as CountryStatus)}
-                    className="rounded-lg border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-2 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {COUNTRY_STATUS_ORDER.map((status) => (
-                      <option key={status} value={status}>
-                        {COUNTRY_STATUS_META[status].shortLabel}
-                      </option>
-                    ))}
-                  </select>
-                </li>
+                  city={city}
+                  onStatusChange={(c, next) => void handleCityStatusChange(c, next)}
+                  onDelete={(c) => void handleDeleteCity(c)}
+                />
               ))}
             </ul>
           )}

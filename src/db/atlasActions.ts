@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { db, type AtlasPessoalDB } from '@/db/database';
-import type { City, CountryStatus, VisaRule, Wish } from '@/types/models';
+import type { City, CountryStatus, TripDestination, VisaRule, Wish } from '@/types/models';
 
 export const COUNTRY_STATUS_ORDER: CountryStatus[] = [
   'nao_visitado',
@@ -228,6 +228,190 @@ export async function createCity(
 
   await database.cities.add(city);
   return city;
+}
+
+export interface DeletedCitySnapshot {
+  city: City;
+  deletedDestinations: TripDestination[];
+  previousDestinationOrders: Array<{ id: string; ordem: number }>;
+  unlinkedPlaceIds: string[];
+  unlinkedActivityIds: string[];
+  unlinkedLodgingIds: string[];
+  unlinkedExpenseIds: string[];
+  unlinkedBudgetLineIds: string[];
+  unlinkedWishIds: string[];
+}
+
+export async function deleteCity(
+  id: string,
+  database: AtlasPessoalDB = db,
+): Promise<DeletedCitySnapshot | null> {
+  const now = new Date().toISOString();
+
+  return database.transaction(
+    'rw',
+    [
+      database.cities,
+      database.tripDestinations,
+      database.places,
+      database.activities,
+      database.lodgings,
+      database.expenses,
+      database.budgetLines,
+      database.wishes,
+      database.trips,
+    ],
+    async () => {
+      const city = await database.cities.get(id);
+      if (!city) return null;
+
+      const [deletedDestinations, places, activities, lodgings, expenses, budgetLines, wishes] =
+        await Promise.all([
+          database.tripDestinations.where('cityId').equals(id).toArray(),
+          database.places.where('cityId').equals(id).toArray(),
+          database.activities.where('cityId').equals(id).toArray(),
+          database.lodgings.where('cityId').equals(id).toArray(),
+          database.expenses.where('cityId').equals(id).toArray(),
+          database.budgetLines.where('cityId').equals(id).toArray(),
+          database.wishes.where('cityId').equals(id).toArray(),
+        ]);
+
+      const affectedTripIds = Array.from(new Set(deletedDestinations.map((d) => d.tripId)));
+      const previousDestinationOrders: Array<{ id: string; ordem: number }> = [];
+
+      for (const tripId of affectedTripIds) {
+        const tripDests = await database.tripDestinations
+          .where('tripId')
+          .equals(tripId)
+          .sortBy('ordem');
+        for (const dest of tripDests) {
+          previousDestinationOrders.push({ id: dest.id, ordem: dest.ordem });
+        }
+      }
+
+      await database.cities.delete(id);
+
+      if (deletedDestinations.length > 0) {
+        await database.tripDestinations.bulkDelete(deletedDestinations.map((d) => d.id));
+        for (const tripId of affectedTripIds) {
+          const remaining = await database.tripDestinations
+            .where('tripId')
+            .equals(tripId)
+            .sortBy('ordem');
+          await Promise.all(
+            remaining.map((dest, idx) =>
+              dest.ordem !== idx + 1
+                ? database.tripDestinations.update(dest.id, { ordem: idx + 1 })
+                : Promise.resolve(0),
+            ),
+          );
+          await database.trips.update(tripId, { updatedAt: now });
+        }
+      }
+
+      const unlinkedPlaceIds = places.map((p) => p.id);
+      const unlinkedActivityIds = activities.map((a) => a.id);
+      const unlinkedLodgingIds = lodgings.map((l) => l.id);
+      const unlinkedExpenseIds = expenses.map((ex) => ex.id);
+      const unlinkedBudgetLineIds = budgetLines.map((b) => b.id);
+      const unlinkedWishIds = wishes.map((w) => w.id);
+
+      await Promise.all([
+        ...unlinkedPlaceIds.map((rowId) =>
+          database.places.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+        ...unlinkedActivityIds.map((rowId) =>
+          database.activities.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+        ...unlinkedLodgingIds.map((rowId) =>
+          database.lodgings.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+        ...unlinkedExpenseIds.map((rowId) =>
+          database.expenses.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+        ...unlinkedBudgetLineIds.map((rowId) =>
+          database.budgetLines.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+        ...unlinkedWishIds.map((rowId) =>
+          database.wishes.update(rowId, { cityId: undefined, updatedAt: now }),
+        ),
+      ]);
+
+      return {
+        city,
+        deletedDestinations,
+        previousDestinationOrders,
+        unlinkedPlaceIds,
+        unlinkedActivityIds,
+        unlinkedLodgingIds,
+        unlinkedExpenseIds,
+        unlinkedBudgetLineIds,
+        unlinkedWishIds,
+      };
+    },
+  );
+}
+
+export async function restoreCity(
+  snapshot: DeletedCitySnapshot,
+  database: AtlasPessoalDB = db,
+): Promise<void> {
+  const now = new Date().toISOString();
+
+  await database.transaction(
+    'rw',
+    [
+      database.cities,
+      database.tripDestinations,
+      database.places,
+      database.activities,
+      database.lodgings,
+      database.expenses,
+      database.budgetLines,
+      database.wishes,
+      database.trips,
+    ],
+    async () => {
+      await database.cities.put(snapshot.city);
+
+      if (snapshot.deletedDestinations.length > 0) {
+        await database.tripDestinations.bulkPut(snapshot.deletedDestinations);
+        await Promise.all(
+          snapshot.previousDestinationOrders.map((entry) =>
+            database.tripDestinations.update(entry.id, { ordem: entry.ordem }),
+          ),
+        );
+        const affectedTripIds = Array.from(
+          new Set(snapshot.deletedDestinations.map((d) => d.tripId)),
+        );
+        await Promise.all(
+          affectedTripIds.map((tripId) => database.trips.update(tripId, { updatedAt: now })),
+        );
+      }
+
+      const cityId = snapshot.city.id;
+      await Promise.all([
+        ...snapshot.unlinkedPlaceIds.map((rowId) =>
+          database.places.update(rowId, { cityId, updatedAt: now }),
+        ),
+        ...snapshot.unlinkedActivityIds.map((rowId) =>
+          database.activities.update(rowId, { cityId, updatedAt: now }),
+        ),
+        ...snapshot.unlinkedLodgingIds.map((rowId) =>
+          database.lodgings.update(rowId, { cityId, updatedAt: now }),
+        ),
+        ...snapshot.unlinkedExpenseIds.map((rowId) =>
+          database.expenses.update(rowId, { cityId, updatedAt: now }),
+        ),
+        ...snapshot.unlinkedBudgetLineIds.map((rowId) =>
+          database.budgetLines.update(rowId, { cityId, updatedAt: now }),
+        ),
+        ...snapshot.unlinkedWishIds.map((rowId) =>
+          database.wishes.update(rowId, { cityId, updatedAt: now }),
+        ),
+      ]);
+    },
+  );
 }
 
 export async function addCountryWish(

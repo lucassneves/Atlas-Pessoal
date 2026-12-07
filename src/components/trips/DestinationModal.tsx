@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { deleteCity, restoreCity } from '@/db/atlasActions';
 import {
   addTripDestination,
   calculateNights,
@@ -75,8 +76,8 @@ export function DestinationModal({
       setNoitesStr(destination.noites !== undefined ? String(destination.noites) : '');
       setNota(destination.nota ?? '');
     } else {
-      setMode(sortedCities.length > 0 ? 'existing' : 'new');
-      setCityId(sortedCities[0]?.id ?? '');
+      setMode('existing');
+      setCityId('');
       setCountryIso2('BR');
       setNewCityName('');
       setNewCityLat('');
@@ -86,9 +87,42 @@ export function DestinationModal({
       setNoitesStr('');
       setNota('');
     }
-  }, [open, destination, sortedCities]);
+  }, [open, destination]);
 
   if (!open) return null;
+
+  const effectiveMode: 'existing' | 'new' = !isEditing && sortedCities.length === 0 ? 'new' : mode;
+  const effectiveCityId = sortedCities.some((c) => c.id === cityId)
+    ? cityId
+    : (sortedCities[0]?.id ?? '');
+  const selectedCity = sortedCities.find((c) => c.id === effectiveCityId) ?? null;
+  const canDeleteSelectedCity =
+    Boolean(selectedCity) && (!isEditing || selectedCity!.id !== destination?.cityId);
+
+  const handleDeleteSelectedCity = async () => {
+    if (!selectedCity) return;
+    const snapshot = await deleteCity(selectedCity.id);
+    if (!snapshot) return;
+
+    const message =
+      snapshot.deletedDestinations.length > 0
+        ? `Cidade "${snapshot.city.nome}" excluída (removida de ${snapshot.deletedDestinations.length} destino(s) de viagem).`
+        : `Cidade "${snapshot.city.nome}" excluída.`;
+
+    toast(message, {
+      duration: 8000,
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          void restoreCity(snapshot).then(() => {
+            setCityId(snapshot.city.id);
+            setMode('existing');
+            toast.success(`Cidade "${snapshot.city.nome}" restaurada.`);
+          });
+        },
+      },
+    });
+  };
 
   const handleDateChange = (nextInicio: string, nextFim: string) => {
     setInicio(nextInicio);
@@ -163,22 +197,22 @@ export function DestinationModal({
     try {
       if (isEditing && destination) {
         await updateTripDestination(destination.id, {
-          cityId,
+          cityId: effectiveCityId,
           inicio: inicio || undefined,
           fim: fim || undefined,
           noites: parsedNights,
           nota,
         });
         toast.success('Destino atualizado.');
-      } else if (mode === 'existing') {
-        if (!cityId) {
+      } else if (effectiveMode === 'existing') {
+        if (!effectiveCityId) {
           toast.error('Selecione uma cidade.');
           setSaving(false);
           return;
         }
         await addTripDestination({
           tripId,
-          cityId,
+          cityId: effectiveCityId,
           inicio: inicio || undefined,
           fim: fim || undefined,
           noites: parsedNights,
@@ -223,10 +257,11 @@ export function DestinationModal({
             <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-card)] bg-[var(--bg-subtle)] p-1">
               <button
                 type="button"
+                disabled={sortedCities.length === 0}
                 onClick={() => setMode('existing')}
                 className={cn(
-                  'rounded-lg py-1.5 text-xs font-medium transition cursor-pointer',
-                  mode === 'existing'
+                  'rounded-lg py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                  effectiveMode === 'existing'
                     ? 'bg-[var(--bg-card-solid)] text-[var(--text-primary)] shadow-xs'
                     : 'text-[var(--text-muted)]',
                 )}
@@ -238,7 +273,7 @@ export function DestinationModal({
                 onClick={() => setMode('new')}
                 className={cn(
                   'rounded-lg py-1.5 text-xs font-medium transition cursor-pointer',
-                  mode === 'new'
+                  effectiveMode === 'new'
                     ? 'bg-[var(--bg-card-solid)] text-[var(--text-primary)] shadow-xs'
                     : 'text-[var(--text-muted)]',
                 )}
@@ -248,21 +283,37 @@ export function DestinationModal({
             </div>
           )}
 
-          {mode === 'existing' ? (
-            <label className="block">
+          {effectiveMode === 'existing' ? (
+            <div>
               <SectionLabel className="mb-1">Cidade *</SectionLabel>
-              <select
-                value={cityId}
-                onChange={(e) => setCityId(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)]"
-              >
-                {sortedCities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nome} — {countryNameByIso2.get(c.countryIso2) ?? c.countryIso2}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Cidade *"
+                  value={effectiveCityId}
+                  onChange={(e) => setCityId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl border border-[var(--border-card)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                >
+                  {sortedCities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome} — {countryNameByIso2.get(c.countryIso2) ?? c.countryIso2}
+                    </option>
+                  ))}
+                </select>
+                {canDeleteSelectedCity && selectedCity && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void handleDeleteSelectedCity()}
+                    aria-label={`Excluir cidade ${selectedCity.nome}`}
+                    title="Excluir cidade cadastrada do atlas"
+                    className="shrink-0 text-[var(--text-muted)] hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            </div>
           ) : (
             <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5">
               <label className="block">

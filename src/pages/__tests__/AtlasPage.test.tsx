@@ -42,4 +42,34 @@ describe('Fluxo Meu atlas (AtlasPage)', () => {
       expect(updated?.status).toBe('desejo');
     });
   });
+
+  it('permite excluir uma cidade cadastrada na visão de país', async () => {
+    render(
+      <MemoryRouter>
+        <AtlasPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Brasil')).toBeInTheDocument();
+    });
+
+    const searchInput = screen.getByPlaceholderText('Filtrar por nome...');
+    fireEvent.change(searchInput, { target: { value: 'Brasil' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Brasil Explorado profundamente' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Brasil' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Excluir cidade Rio de Janeiro' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir cidade Rio de Janeiro' }));
+
+    await waitFor(async () => {
+      expect(
+        screen.queryByRole('button', { name: 'Excluir cidade Rio de Janeiro' }),
+      ).not.toBeInTheDocument();
+      expect(await db.cities.get('city-rio')).toBeUndefined();
+    });
+  });
 });
