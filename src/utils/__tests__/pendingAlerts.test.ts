@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { saveTransitNights, saveTransportLeg } from '@/db/bookingActions';
 import { createDatabase, type AtlasPessoalDB } from '@/db/database';
 import { saveTravelDoc, updateTravelDocStatus } from '@/db/documentActions';
 import { seedTestFixtures } from '@/test/fixtures';
@@ -106,5 +107,51 @@ describe('pendingAlerts (Pendências calculadas)', () => {
     expect(alerts.some((a) => a.kind === 'task' && a.severity === 'high')).toBe(true);
     expect(alerts.some((a) => a.kind === 'uncovered_nights')).toBe(true);
     expect(alerts.some((a) => a.kind === 'booking_code')).toBe(true);
+  });
+
+  it('remove alerta de noites descobertas quando cobertas por trecho noturno ou trânsito manual', async () => {
+    const testDb = await makeSeededDb();
+    await testDb.trips.update('trip-equador-colombia', { status: 'reservada' });
+
+    await saveTransportLeg(
+      {
+        tripId: 'trip-equador-colombia',
+        tipo: 'onibus',
+        companhia: 'Ecuador Hop',
+        origem: { nome: 'Baños', tz: 'America/Guayaquil' },
+        destino: { nome: 'Cuenca', tz: 'America/Guayaquil' },
+        partidaISO: '2026-10-12T22:00:00',
+        chegadaISO: '2026-10-13T06:00:00',
+        localizador: 'EH123',
+        situacao: 'confirmado_pago',
+      },
+      testDb,
+    );
+    await saveTransitNights(
+      {
+        tripId: 'trip-equador-colombia',
+        data: '2026-10-13',
+        noites: 1,
+        meio: 'carro',
+        nota: 'Deslocamento noturno',
+      },
+      testDb,
+    );
+
+    const alerts = computePendingAlerts(
+      {
+        trips: await testDb.trips.toArray(),
+        destinations: await testDb.tripDestinations.toArray(),
+        cities: await testDb.cities.toArray(),
+        countries: await testDb.countries.toArray(),
+        docs: await testDb.travelDocs.toArray(),
+        tasks: await testDb.tasks.toArray(),
+        transportLegs: await testDb.transportLegs.toArray(),
+        lodgings: await testDb.lodgings.toArray(),
+      },
+      '2026-10-01',
+    );
+
+    expect(alerts.some((a) => a.kind === 'uncovered_nights')).toBe(false);
   });
 });

@@ -11,17 +11,21 @@ import {
   MapPin,
   Navigation,
   PhoneCall,
-  Plane,
   ShieldAlert,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { BOOKING_STATUS_BADGE, BOOKING_STATUS_LABELS } from '@/db/bookingActions';
+import {
+  BOOKING_STATUS_BADGE,
+  BOOKING_STATUS_LABELS,
+  TRANSPORT_TYPE_LABELS,
+} from '@/db/bookingActions';
 import { setOnTripMode, toggleActivityDone } from '@/db/onTripActions';
 import { ACTIVITY_STATUS_LABELS, PLACE_CATEGORY_LABELS } from '@/db/placeActivityActions';
 import { useNow } from '@/hooks/useNow';
 import { useOnTripData } from '@/hooks/useOnTripData';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { EmptyState } from '@/components/layout/EmptyState';
+import { TransportTypeIcon } from '@/components/trips/TransportTypeIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -109,10 +113,16 @@ export function OnTripPage() {
     if (!activeTrip) return [];
     return transportLegs.filter(
       (l) =>
-        l.partidaISO.slice(0, 10) === effectiveDateISO ||
-        l.chegadaISO.slice(0, 10) === effectiveDateISO,
+        l.situacao !== 'cancelada' &&
+        l.partidaISO.slice(0, 10) <= effectiveDateISO &&
+        effectiveDateISO <= l.chegadaISO.slice(0, 10),
     );
   }, [transportLegs, activeTrip, effectiveDateISO]);
+
+  const manualTransitToday = useMemo(() => {
+    if (!activeTrip) return undefined;
+    return activeTrip.noitesEmTransito?.find((n) => n.data === effectiveDateISO);
+  }, [activeTrip, effectiveDateISO]);
 
   const activeLodgings = useMemo(() => {
     if (!activeTrip) return [];
@@ -434,7 +444,7 @@ export function OnTripPage() {
                   Reservas e códigos de hoje
                 </h3>
 
-                {dayLegs.length === 0 && activeLodgings.length === 0 ? (
+                {dayLegs.length === 0 && activeLodgings.length === 0 && !manualTransitToday ? (
                   <p className="text-xs text-[var(--text-muted)]">
                     Nenhum transporte ou hospedagem registrado para esta data.
                   </p>
@@ -447,7 +457,10 @@ export function OnTripPage() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                            <Plane className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" />
+                            <TransportTypeIcon
+                              tipo={leg.tipo}
+                              className="h-3.5 w-3.5 text-[var(--primary)]"
+                            />
                             {leg.companhia} {leg.numero}
                           </span>
                           <Badge variant={BOOKING_STATUS_BADGE[leg.situacao]}>
@@ -499,6 +512,23 @@ export function OnTripPage() {
                         )}
                       </div>
                     ))}
+                    {manualTransitToday && (
+                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <TransportTypeIcon
+                              tipo={manualTransitToday.meio}
+                              className="h-3.5 w-3.5 text-[var(--primary)]"
+                            />
+                            Noite em trânsito ({TRANSPORT_TYPE_LABELS[manualTransitToday.meio]})
+                          </span>
+                          <Badge variant="planning">Em trânsito</Badge>
+                        </div>
+                        {manualTransitToday.nota && (
+                          <p className="text-[var(--text-secondary)]">{manualTransitToday.nota}</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </Card>

@@ -50,7 +50,7 @@ describe('Fluxos da Fase 5 (Transporte, Hospedagem e Reservas)', () => {
     });
   });
 
-  it('exibe alerta de noites descobertas na aba Hospedagem e atualiza cobertura ao cadastrar estadia', async () => {
+  it('exibe alerta de noites descobertas, considera trechos em trânsito e permite registrar trânsito manual na aba Hospedagem', async () => {
     render(
       <MemoryRouter initialEntries={['/viagens/trip-equador-colombia/hospedagem']}>
         <Routes>
@@ -62,25 +62,44 @@ describe('Fluxos da Fase 5 (Transporte, Hospedagem e Reservas)', () => {
     await waitFor(() => {
       expect(screen.getByText('Hostel Centro Quito')).toBeInTheDocument();
       expect(screen.getByText('Refúgio Cotopaxi')).toBeInTheDocument();
-      expect(screen.getByText(/4 noites sem hospedagem registrada/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 noites sem hospedagem ou trânsito registrado/i)).toBeInTheDocument();
+      expect(screen.getByText('Noites em trânsito (2)')).toBeInTheDocument();
+      expect(screen.getAllByText(/Avianca AV 1607/i).length).toBeGreaterThanOrEqual(2);
     });
 
+    // Marca a noite de 12 out em trânsito clicando no chip da data descoberta
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar 12 out em trânsito' }));
+    fireEvent.click(screen.getByRole('button', { name: /Carro/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Ônibus noturno, estrada de carro/i), {
+      target: { value: 'Estrada noturna' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar noite em trânsito' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/1 noite sem hospedagem ou trânsito registrado/i)).toBeInTheDocument();
+      expect(screen.getByText('Noites em trânsito (3)')).toBeInTheDocument();
+      expect(screen.getByText('Estrada noturna')).toBeInTheDocument();
+    });
+
+    // Cobre a noite restante (13 out) com hospedagem
     fireEvent.click(screen.getByRole('button', { name: /Nova hospedagem/i }));
     fireEvent.change(screen.getByPlaceholderText('Ex.: Hotel Central'), {
       target: { value: 'Selina Cuenca' },
     });
     fireEvent.change(screen.getByLabelText(/Check-in \*/i), {
-      target: { value: '2026-10-12' },
+      target: { value: '2026-10-13' },
     });
     fireEvent.change(screen.getByLabelText(/Check-out \*/i), {
-      target: { value: '2026-10-16' },
+      target: { value: '2026-10-14' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar hospedagem' }));
 
     await waitFor(() => {
       expect(screen.getByText('Selina Cuenca')).toBeInTheDocument();
       expect(
-        screen.getByText(/Todas as 10 noites da viagem estão cobertas por hospedagem/i),
+        screen.getByText(
+          /Todas as 10 noites da viagem estão cobertas \(7 em hospedagem e 3 em trânsito\)\./i,
+        ),
       ).toBeInTheDocument();
     });
   });

@@ -363,15 +363,18 @@ export function computePendingAlerts(
       trip.fim
     ) {
       const tripLodgings = lodgings.filter((l) => l.tripId === trip.id);
-      const uncoveredNights = calculateUncoveredTripNights(trip, tripLodgings);
+      const tripLegs = transportLegs.filter((l) => l.tripId === trip.id);
+      const uncoveredNights = calculateUncoveredTripNights(trip, tripLodgings, tripLegs);
       if (uncoveredNights.length > 0) {
         alerts.push({
           id: `uncovered-${trip.id}`,
           kind: 'uncovered_nights',
           severity: trip.status === 'planejamento' ? 'info' : 'medium',
           title: `${uncoveredNights.length} ${
-            uncoveredNights.length === 1 ? 'noite sem hospedagem' : 'noites sem hospedagem'
-          } registrada`,
+            uncoveredNights.length === 1
+              ? 'noite sem hospedagem ou trânsito'
+              : 'noites sem hospedagem ou trânsito'
+          }`,
           subtitle: trip.nome,
           to: `/viagens/${trip.id}/hospedagem`,
           tripId: trip.id,

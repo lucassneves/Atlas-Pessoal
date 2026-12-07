@@ -46,6 +46,7 @@ interface TripSummaryTabProps {
     activities: number;
     legs: number;
     lodgings: number;
+    transitNights?: number;
     docs: number;
     tasksPending: number;
     tasksTotal: number;
@@ -116,7 +117,9 @@ export function TripSummaryTab({
     {
       tab: 'hospedagem',
       label: 'Hospedagem',
-      value: `${counts.lodgings} estadias`,
+      value: `${counts.lodgings} ${counts.lodgings === 1 ? 'estadia' : 'estadias'}${
+        (counts.transitNights ?? 0) > 0 ? ` · ${counts.transitNights} em trânsito` : ''
+      }`,
       icon: BedDouble,
     },
     {

@@ -1,18 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DateTime } from 'luxon';
-import {
-  Bus,
-  Car,
-  Navigation,
-  Pencil,
-  Plane,
-  Plus,
-  Route,
-  Ship,
-  Train,
-  Trash2,
-} from 'lucide-react';
+import { Pencil, Plus, Route, Trash2, Plane } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   BOOKING_STATUS_BADGE,
@@ -24,10 +13,11 @@ import {
 import { EmptyState } from '@/components/layout/EmptyState';
 import { ActivityFormModal } from '@/components/trips/ActivityFormModal';
 import { TransportLegModal } from '@/components/trips/TransportLegModal';
+import { TransportTypeIcon } from '@/components/trips/TransportTypeIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import type { Activity, City, TransportLeg, TransportType, Trip } from '@/types/models';
+import type { Activity, City, TransportLeg, Trip } from '@/types/models';
 import {
   calculateFlightDurationMinutes,
   formatDurationMinutes,
@@ -43,23 +33,6 @@ interface TripTransportTabProps {
   activities: Activity[];
   cities: City[];
   dayOptions: TripDayOption[];
-}
-
-function getTransportIcon(tipo: TransportType) {
-  switch (tipo) {
-    case 'voo':
-      return <Plane className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-    case 'onibus':
-      return <Bus className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-    case 'trem':
-      return <Train className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-    case 'carro':
-      return <Car className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-    case 'barco':
-      return <Ship className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-    default:
-      return <Navigation className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />;
-  }
 }
 
 function formatLegTimestamp(iso: string): string {
@@ -166,7 +139,7 @@ export function TripTransportTab({
       >
         <div className="flex items-start gap-3 min-w-0">
           <div className="mt-0.5 rounded-xl bg-[var(--bg-subtle)] p-2">
-            {getTransportIcon(leg.tipo)}
+            <TransportTypeIcon tipo={leg.tipo} />
           </div>
           <div className="space-y-1 text-xs min-w-0">
             <p className="font-semibold text-sm text-[var(--text-primary)]">{title}</p>

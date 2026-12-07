@@ -79,7 +79,7 @@ export function ensurePinImageOnMap(
   const canvas = document.createElement('canvas');
   canvas.width = PIN_WIDTH;
   canvas.height = PIN_HEIGHT;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return imageId;
 
   drawPinTeardropBase(ctx, color, true);

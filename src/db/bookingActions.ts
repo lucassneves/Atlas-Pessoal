@@ -9,6 +9,7 @@ import type {
   Expense,
   Lodging,
   Money,
+  TransitNight,
   TransportLeg,
   TransportType,
   Trip,
@@ -97,32 +98,109 @@ export function calculateLodgingNights(checkIn: string, checkOut: string): numbe
   return diff > 0 ? diff : 0;
 }
 
-export function calculateUncoveredTripNights(
-  trip: Pick<Trip, 'inicio' | 'fim'>,
+export function doesLegCoverNight(leg: TransportLeg, nightISO: string): boolean {
+  if (leg.situacao === 'cancelada') return false;
+  const departureDate = leg.partidaISO.slice(0, 10);
+  const arrivalDate = leg.chegadaISO.slice(0, 10);
+  return departureDate < arrivalDate && departureDate <= nightISO && nightISO < arrivalDate;
+}
+
+export interface TransitNightMatch {
+  dateISO: string;
+  source: 'transporte' | 'manual';
+  meio: TransportType;
+  label: string;
+  leg?: TransportLeg;
+  manualEntry?: TransitNight;
+}
+
+export interface TripNightCoverage {
+  totalNights: number;
+  lodgingNights: string[];
+  transitNights: TransitNightMatch[];
+  uncoveredNights: string[];
+}
+
+export function analyzeTripNightCoverage(
+  trip: Pick<Trip, 'inicio' | 'fim' | 'noitesEmTransito'>,
   lodgings: Lodging[],
-): string[] {
-  if (!trip.inicio || !trip.fim) return [];
+  transportLegs: TransportLeg[] = [],
+): TripNightCoverage {
+  if (!trip.inicio || !trip.fim) {
+    return { totalNights: 0, lodgingNights: [], transitNights: [], uncoveredNights: [] };
+  }
   const start = DateTime.fromISO(trip.inicio).startOf('day');
   const end = DateTime.fromISO(trip.fim).startOf('day');
-  if (!start.isValid || !end.isValid || end <= start) return [];
+  if (!start.isValid || !end.isValid || end <= start) {
+    return { totalNights: 0, lodgingNights: [], transitNights: [], uncoveredNights: [] };
+  }
 
   const activeLodgings = lodgings.filter((l) => l.situacao !== 'cancelada');
-  const uncovered: string[] = [];
+  const manualByDate = new Map<string, TransitNight>();
+  for (const entry of trip.noitesEmTransito ?? []) {
+    manualByDate.set(entry.data, entry);
+  }
+
+  const lodgingNights: string[] = [];
+  const transitNights: TransitNightMatch[] = [];
+  const uncoveredNights: string[] = [];
+  let totalNights = 0;
 
   for (let cursor = start; cursor < end; cursor = cursor.plus({ days: 1 })) {
     const nightISO = cursor.toISODate();
     if (!nightISO) continue;
-    const isCovered = activeLodgings.some((lodging) => {
+    totalNights += 1;
+
+    const isCoveredByLodging = activeLodgings.some((lodging) => {
       const checkInDate = lodging.checkIn.slice(0, 10);
       const checkOutDate = lodging.checkOut.slice(0, 10);
       return checkInDate <= nightISO && nightISO < checkOutDate;
     });
-    if (!isCovered) {
-      uncovered.push(nightISO);
+    if (isCoveredByLodging) {
+      lodgingNights.push(nightISO);
+      continue;
     }
+
+    const matchingLeg = transportLegs.find((leg) => doesLegCoverNight(leg, nightISO));
+    if (matchingLeg) {
+      const originLabel = matchingLeg.origem.iata ?? matchingLeg.origem.nome;
+      const destLabel = matchingLeg.destino.iata ?? matchingLeg.destino.nome;
+      transitNights.push({
+        dateISO: nightISO,
+        source: 'transporte',
+        meio: matchingLeg.tipo,
+        label: `${matchingLeg.companhia}${matchingLeg.numero ? ` ${matchingLeg.numero}` : ''} — ${originLabel} → ${destLabel}`,
+        leg: matchingLeg,
+      });
+      continue;
+    }
+
+    const manualEntry = manualByDate.get(nightISO);
+    if (manualEntry) {
+      transitNights.push({
+        dateISO: nightISO,
+        source: 'manual',
+        meio: manualEntry.meio,
+        label: manualEntry.nota
+          ? `${TRANSPORT_TYPE_LABELS[manualEntry.meio]} · ${manualEntry.nota}`
+          : TRANSPORT_TYPE_LABELS[manualEntry.meio],
+        manualEntry,
+      });
+      continue;
+    }
+
+    uncoveredNights.push(nightISO);
   }
 
-  return uncovered;
+  return { totalNights, lodgingNights, transitNights, uncoveredNights };
+}
+
+export function calculateUncoveredTripNights(
+  trip: Pick<Trip, 'inicio' | 'fim' | 'noitesEmTransito'>,
+  lodgings: Lodging[],
+  transportLegs: TransportLeg[] = [],
+): string[] {
+  return analyzeTripNightCoverage(trip, lodgings, transportLegs).uncoveredNights;
 }
 
 export interface ConsolidatedBookingRow {
@@ -595,4 +673,104 @@ export async function restoreLodging(
   database: AtlasPessoalDB = db,
 ): Promise<void> {
   return restoreBookingWithExpenses<Lodging>('lodgings', snapshot, database);
+}
+
+export const transitNightsInputSchema = z.object({
+  tripId: z.string().min(1),
+  data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data da noite em trânsito.'),
+  noites: z.number().int().min(1).max(30).default(1),
+  meio: z.enum(['voo', 'onibus', 'trem', 'carro', 'barco', 'outro']),
+  nota: z.string().trim().max(200).optional(),
+});
+
+export type SaveTransitNightsInput = z.input<typeof transitNightsInputSchema>;
+
+export async function saveTransitNights(
+  rawInput: SaveTransitNightsInput,
+  database: AtlasPessoalDB = db,
+): Promise<TransitNight[]> {
+  const parsed = transitNightsInputSchema.parse(rawInput);
+  const baseDate = DateTime.fromISO(parsed.data).startOf('day');
+  if (!baseDate.isValid) {
+    throw new Error('Informe uma data válida para a noite em trânsito.');
+  }
+
+  return database.transaction('rw', [database.trips], async () => {
+    const trip = await database.trips.get(parsed.tripId);
+    if (!trip) {
+      throw new Error('Viagem não encontrada.');
+    }
+
+    const byDate = new Map<string, TransitNight>();
+    for (const entry of trip.noitesEmTransito ?? []) {
+      byDate.set(entry.data, entry);
+    }
+
+    const created: TransitNight[] = [];
+    const cleanNota = parsed.nota || undefined;
+    for (let i = 0; i < parsed.noites; i++) {
+      const dateISO = baseDate.plus({ days: i }).toISODate();
+      if (!dateISO) continue;
+      const entry: TransitNight = {
+        data: dateISO,
+        meio: parsed.meio,
+        nota: cleanNota,
+      };
+      byDate.set(dateISO, entry);
+      created.push(entry);
+    }
+
+    const nextEntries = Array.from(byDate.values()).sort((a, b) => a.data.localeCompare(b.data));
+    await database.trips.update(trip.id, {
+      noitesEmTransito: nextEntries.length > 0 ? nextEntries : undefined,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return created;
+  });
+}
+
+export async function removeTransitNight(
+  tripId: string,
+  dateISO: string,
+  database: AtlasPessoalDB = db,
+): Promise<TransitNight | null> {
+  return database.transaction('rw', [database.trips], async () => {
+    const trip = await database.trips.get(tripId);
+    if (!trip || !trip.noitesEmTransito?.length) return null;
+
+    const removed = trip.noitesEmTransito.find((entry) => entry.data === dateISO) ?? null;
+    if (!removed) return null;
+
+    const remaining = trip.noitesEmTransito.filter((entry) => entry.data !== dateISO);
+    await database.trips.update(trip.id, {
+      noitesEmTransito: remaining.length > 0 ? remaining : undefined,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return removed;
+  });
+}
+
+export async function restoreTransitNight(
+  tripId: string,
+  entry: TransitNight,
+  database: AtlasPessoalDB = db,
+): Promise<void> {
+  await database.transaction('rw', [database.trips], async () => {
+    const trip = await database.trips.get(tripId);
+    if (!trip) return;
+
+    const byDate = new Map<string, TransitNight>();
+    for (const existing of trip.noitesEmTransito ?? []) {
+      byDate.set(existing.data, existing);
+    }
+    byDate.set(entry.data, entry);
+
+    const nextEntries = Array.from(byDate.values()).sort((a, b) => a.data.localeCompare(b.data));
+    await database.trips.update(trip.id, {
+      noitesEmTransito: nextEntries,
+      updatedAt: new Date().toISOString(),
+    });
+  });
 }

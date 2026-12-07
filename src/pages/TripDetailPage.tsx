@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Compass, Globe, MapPin, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { analyzeTripNightCoverage } from '@/db/bookingActions';
 import { updateCountryStatus } from '@/db/atlasActions';
 import { deleteTrip, updateTripStatus } from '@/db/tripActions';
 import { useTripData } from '@/hooks/useTripData';
@@ -95,12 +96,16 @@ export function TripDetailPage() {
     expenses,
   } = useTripData(id, aba);
 
-  const counts = useMemo(
-    () => ({
+  const counts = useMemo(() => {
+    const transitNights = trip
+      ? analyzeTripNightCoverage(trip, lodgings, legs).transitNights.length
+      : 0;
+    return {
       places: places.length,
       activities: activities.length,
       legs: legs.length,
       lodgings: lodgings.length,
+      transitNights,
       docs: docs.length,
       tasksPending: tasks.filter((t) => !t.feita).length,
       tasksTotal: tasks.length,
@@ -108,9 +113,19 @@ export function TripDetailPage() {
       packingTotal: packingItems.length,
       practicalInfos: practicalInfos.length,
       expenses: expenses.length,
-    }),
-    [places, activities, legs, lodgings, docs, tasks, packingItems, practicalInfos, expenses],
-  );
+    };
+  }, [
+    trip,
+    places,
+    activities,
+    legs,
+    lodgings,
+    docs,
+    tasks,
+    packingItems,
+    practicalInfos,
+    expenses,
+  ]);
 
   const tripPendingAlerts = useMemo(() => {
     if (!trip) return [];
@@ -392,6 +407,7 @@ export function TripDetailPage() {
         <TripLodgingTab
           trip={trip}
           lodgings={lodgings}
+          transportLegs={legs}
           cities={cities}
           tripCityIds={tripCityIds}
         />

@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  analyzeTripNightCoverage,
   buildConsolidatedBookings,
   calculateLodgingNights,
   calculateUncoveredTripNights,
   deleteLodging,
   deleteTransportLeg,
+  doesLegCoverNight,
+  removeTransitNight,
   restoreLodging,
+  restoreTransitNight,
   restoreTransportLeg,
   saveLodging,
+  saveTransitNights,
   saveTransportLeg,
 } from '@/db/bookingActions';
 import { createDatabase, type AtlasPessoalDB } from '@/db/database';
@@ -245,5 +250,98 @@ describe('bookingActions (Transporte, Hospedagem e Reservas)', () => {
     expect(rows.some((r) => r.sourceType === 'roteiro' && r.title === 'Tour Quilotoa')).toBe(true);
     // Cancelada não entra na soma ativa
     expect(totalActiveBRL).toBeCloseTo(50 * 5.6164, 2);
+  });
+
+  it('reconhece noites em trânsito via TransportLeg e registro manual com Undo', async () => {
+    const db = makeTestDb();
+    await seedTestFixtures(db);
+
+    const trip = (await db.trips.get('trip-equador-colombia'))!;
+    const initialLodgings = await db.lodgings
+      .where('tripId')
+      .equals('trip-equador-colombia')
+      .toArray();
+    const initialLegs = await db.transportLegs
+      .where('tripId')
+      .equals('trip-equador-colombia')
+      .toArray();
+
+    // AV 146 (06->07) sobrepõe hospedagem em Quito; AV 1607 (14->16) cobre 14 e 15 em trânsito;
+    // AV 1604 (12->12) é no mesmo dia, então não cobre noite.
+    expect(doesLegCoverNight(initialLegs[0]!, '2026-10-06')).toBe(true);
+    expect(doesLegCoverNight(initialLegs[1]!, '2026-10-12')).toBe(false);
+    expect(doesLegCoverNight(initialLegs[2]!, '2026-10-14')).toBe(true);
+    expect(doesLegCoverNight(initialLegs[2]!, '2026-10-15')).toBe(true);
+
+    const coverageWithLegs = analyzeTripNightCoverage(trip, initialLodgings, initialLegs);
+    expect(coverageWithLegs.lodgingNights).toEqual([
+      '2026-10-06',
+      '2026-10-07',
+      '2026-10-08',
+      '2026-10-09',
+      '2026-10-10',
+      '2026-10-11',
+    ]);
+    expect(coverageWithLegs.transitNights.map((t) => t.dateISO)).toEqual([
+      '2026-10-14',
+      '2026-10-15',
+    ]);
+    expect(coverageWithLegs.uncoveredNights).toEqual(['2026-10-12', '2026-10-13']);
+    expect(calculateUncoveredTripNights(trip, initialLodgings, initialLegs)).toEqual([
+      '2026-10-12',
+      '2026-10-13',
+    ]);
+
+    // Trecho cancelado não cobre noite
+    await saveTransportLeg(
+      {
+        tripId: trip.id,
+        tipo: 'onibus',
+        companhia: 'Cancelada Bus',
+        origem: { nome: 'Baños', tz: 'America/Guayaquil' },
+        destino: { nome: 'Cuenca', tz: 'America/Guayaquil' },
+        partidaISO: '2026-10-12T22:00:00',
+        chegadaISO: '2026-10-13T06:00:00',
+        situacao: 'cancelada',
+      },
+      db,
+    );
+    const legsWithCancelled = await db.transportLegs.where('tripId').equals(trip.id).toArray();
+    expect(calculateUncoveredTripNights(trip, initialLodgings, legsWithCancelled)).toEqual([
+      '2026-10-12',
+      '2026-10-13',
+    ]);
+
+    // Registro manual de múltiplas noites (ex.: viagem de carro / ônibus noturno)
+    await saveTransitNights(
+      {
+        tripId: trip.id,
+        data: '2026-10-12',
+        noites: 2,
+        meio: 'carro',
+        nota: 'Estrada pelos Andes',
+      },
+      db,
+    );
+    const updatedTrip = (await db.trips.get(trip.id))!;
+    const fullCoverage = analyzeTripNightCoverage(updatedTrip, initialLodgings, legsWithCancelled);
+    expect(fullCoverage.uncoveredNights).toEqual([]);
+    expect(fullCoverage.transitNights.map((t) => t.source)).toEqual([
+      'manual',
+      'manual',
+      'transporte',
+      'transporte',
+    ]);
+
+    const removed = await removeTransitNight(trip.id, '2026-10-12', db);
+    expect(removed?.meio).toBe('carro');
+    expect(
+      calculateUncoveredTripNights((await db.trips.get(trip.id))!, initialLodgings, legsWithCancelled),
+    ).toEqual(['2026-10-12']);
+
+    await restoreTransitNight(trip.id, removed!, db);
+    expect(
+      calculateUncoveredTripNights((await db.trips.get(trip.id))!, initialLodgings, legsWithCancelled),
+    ).toEqual([]);
   });
 });

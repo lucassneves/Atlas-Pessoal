@@ -234,6 +234,7 @@ export function TripItineraryTab({
               cities={cities}
               transportLegs={transportLegs}
               lodgings={lodgings}
+              transitNights={trip.noitesEmTransito ?? []}
               cityById={cityById}
               placeById={placeById}
               conflicts={conflicts}

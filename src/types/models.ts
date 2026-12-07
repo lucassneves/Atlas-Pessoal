@@ -148,6 +148,12 @@ export interface City {
   updatedAt: string;
 }
 
+export interface TransitNight {
+  data: string; // YYYY-MM-DD (noite em trânsito, ex.: 2026-10-14 = noite de 14 para 15)
+  meio: TransportType;
+  nota?: string;
+}
+
 export interface Trip {
   id: string;
   nome: string;
@@ -162,6 +168,7 @@ export interface Trip {
   moedaLocal?: string;
   objetivos?: string;
   notas?: string;
+  noitesEmTransito?: TransitNight[];
   avaliacaoEstrelas?: number;
   avaliacaoTexto?: string;
   lugaresPreferidosIds?: string[];

@@ -10,22 +10,27 @@ import {
   MapPin,
   Navigation,
   Pencil,
-  Plane,
   Plus,
   Trash2,
   Umbrella,
 } from 'lucide-react';
-import { BOOKING_STATUS_BADGE, BOOKING_STATUS_LABELS } from '@/db/bookingActions';
+import {
+  BOOKING_STATUS_BADGE,
+  BOOKING_STATUS_LABELS,
+  TRANSPORT_TYPE_LABELS,
+  doesLegCoverNight,
+} from '@/db/bookingActions';
 import {
   ACTIVITY_STATUS_LABELS,
   PLACE_CATEGORY_LABELS,
   PLACE_PRIORITY_LABELS,
 } from '@/db/placeActivityActions';
+import { TransportTypeIcon } from '@/components/trips/TransportTypeIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SectionLabel } from '@/components/ui/SectionLabel';
-import type { Activity, City, Lodging, Place, TransportLeg } from '@/types/models';
+import type { Activity, City, Lodging, Place, TransitNight, TransportLeg } from '@/types/models';
 import { formatDurationMinutes } from '@/utils/format';
 import {
   findNearbyPlaceSuggestions,
@@ -42,6 +47,7 @@ interface DayCardProps {
   cities: City[];
   transportLegs: TransportLeg[];
   lodgings: Lodging[];
+  transitNights?: TransitNight[];
   cityById: Map<string, City>;
   placeById: Map<string, Place>;
   conflicts: ItineraryConflictDetectionResult;
@@ -60,6 +66,7 @@ export function DayCard({
   cities,
   transportLegs,
   lodgings,
+  transitNights = [],
   cityById,
   placeById,
   conflicts,
@@ -93,9 +100,13 @@ export function DayCard({
     () => transportLegs.filter((l) => l.chegadaISO.slice(0, 10) === day.dateISO),
     [transportLegs, day.dateISO],
   );
-  const overnightFlights = useMemo(
-    () => departuresToday.filter((l) => l.chegadaISO.slice(0, 10) > l.partidaISO.slice(0, 10)),
-    [departuresToday],
+  const overnightLegs = useMemo(
+    () => transportLegs.filter((l) => doesLegCoverNight(l, day.dateISO)),
+    [transportLegs, day.dateISO],
+  );
+  const manualTransitToday = useMemo(
+    () => transitNights.find((n) => n.data === day.dateISO),
+    [transitNights, day.dateISO],
   );
 
   const checkInsToday = useMemo(
@@ -195,7 +206,7 @@ export function DayCard({
               </span>
               <div>
                 <p className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                  <Plane className="h-3.5 w-3.5 text-[var(--primary)]" />
+                  <TransportTypeIcon tipo={leg.tipo} className="h-3.5 w-3.5 text-[var(--primary)]" />
                   {leg.companhia} {leg.numero} — {leg.origem.iata ?? leg.origem.nome} →{' '}
                   {leg.destino.iata ?? leg.destino.nome}
                 </p>
@@ -220,7 +231,7 @@ export function DayCard({
               </span>
               <div>
                 <p className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                  <Plane className="h-3.5 w-3.5 text-[var(--primary)]" />
+                  <TransportTypeIcon tipo={leg.tipo} className="h-3.5 w-3.5 text-[var(--primary)]" />
                   {leg.companhia} {leg.numero} — {leg.origem.iata ?? leg.origem.nome} →{' '}
                   {leg.destino.iata ?? leg.destino.nome}
                 </p>
@@ -470,14 +481,29 @@ export function DayCard({
       )}
 
       {/* Rodapé Dormir / Noite em trânsito */}
-      {(sleepLodging || overnightFlights.length > 0) && (
+      {(sleepLodging || overnightLegs.length > 0 || manualTransitToday) && (
         <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-5 py-2.5 text-xs text-[var(--text-secondary)] space-y-1">
-          {overnightFlights.map((leg) => (
-            <p key={`transit-${leg.id}`}>
-              Noite em trânsito: {leg.companhia} {leg.numero} —{' '}
-              {leg.origem.iata ?? leg.origem.nome} → {leg.destino.iata ?? leg.destino.nome}
+          {overnightLegs.map((leg) => (
+            <p key={`transit-${leg.id}`} className="flex flex-wrap items-center gap-1.5">
+              <TransportTypeIcon tipo={leg.tipo} className="h-3.5 w-3.5 text-[var(--primary)]" />
+              <span>
+                Noite em trânsito: {leg.companhia} {leg.numero} —{' '}
+                {leg.origem.iata ?? leg.origem.nome} → {leg.destino.iata ?? leg.destino.nome}
+              </span>
             </p>
           ))}
+          {manualTransitToday && (
+            <p className="flex flex-wrap items-center gap-1.5">
+              <TransportTypeIcon
+                tipo={manualTransitToday.meio}
+                className="h-3.5 w-3.5 text-[var(--primary)]"
+              />
+              <span>
+                Noite em trânsito ({TRANSPORT_TYPE_LABELS[manualTransitToday.meio]})
+                {manualTransitToday.nota ? ` — ${manualTransitToday.nota}` : ''}
+              </span>
+            </p>
+          )}
           {sleepLodging && (
             <p className="flex flex-wrap items-center gap-1.5">
               <BedDouble className="h-3.5 w-3.5 text-[var(--primary)]" />
