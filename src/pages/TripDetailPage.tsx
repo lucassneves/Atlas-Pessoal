@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Compass, Globe, MapPin, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { updateCountryStatus } from '@/db/atlasActions';
-import { db } from '@/db/database';
 import { deleteTrip, updateTripStatus } from '@/db/tripActions';
+import { useTripData } from '@/hooks/useTripData';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { TripBookingsTab } from '@/components/trips/TripBookingsTab';
@@ -67,55 +66,34 @@ export function TripDetailPage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [suggestedCountries, setSuggestedCountries] = useState<Country[]>([]);
 
-  const trip = useLiveQuery(() => db.trips.get(id), [id]);
-  const allTrips = useLiveQuery(() => db.trips.toArray(), [], []);
-  const settings = useLiveQuery(() => db.settings.get('singleton'));
-  const countries = useLiveQuery(() => db.countries.orderBy('nome').toArray(), [], []);
-  const subdivisions = useLiveQuery(() => db.subdivisions.toArray(), [], []);
-  const cities = useLiveQuery(() => db.cities.toArray(), [], []);
-  const allDestinations = useLiveQuery(() => db.tripDestinations.toArray(), [], []);
-  const destinations = useLiveQuery(
-    () => db.tripDestinations.where('tripId').equals(id).sortBy('ordem'),
-    [id],
-    [],
-  );
-  const legs = useLiveQuery(() => db.transportLegs.where('tripId').equals(id).toArray(), [id], []);
-  const lodgings = useLiveQuery(() => db.lodgings.where('tripId').equals(id).toArray(), [id], []);
-  const allActivities = useLiveQuery(() => db.activities.toArray(), [], []);
-  const activities = useLiveQuery(() => db.activities.where('tripId').equals(id).toArray(), [id], []);
-  const allPlaces = useLiveQuery(() => db.places.toArray(), [], []);
-  const places = useLiveQuery(() => db.places.where('tripId').equals(id).toArray(), [id], []);
-  const allDocs = useLiveQuery(() => db.travelDocs.toArray(), [], []);
-  const docs = useMemo(
-    () => allDocs.filter((d) => d.tripId === id),
-    [allDocs, id],
-  );
-  const allTasks = useLiveQuery(() => db.tasks.toArray(), [], []);
-  const tasks = useMemo(
-    () => allTasks.filter((t) => t.tripId === id),
-    [allTasks, id],
-  );
-  const allPackingItems = useLiveQuery(() => db.packingItems.toArray(), [], []);
-  const packingItems = useMemo(
-    () => allPackingItems.filter((p) => p.tripId === id),
-    [allPackingItems, id],
-  );
-  const practicalInfos = useLiveQuery(
-    () => db.practicalInfos.where('tripId').equals(id).toArray(),
-    [id],
-    [],
-  );
-  const budgetLines = useLiveQuery(
-    () => db.budgetLines.where('tripId').equals(id).toArray(),
-    [id],
-    [],
-  );
-  const memories = useLiveQuery(
-    () => db.memories.where('tripId').equals(id).toArray(),
-    [id],
-    [],
-  );
-  const expenses = useLiveQuery(() => db.expenses.where('tripId').equals(id).toArray(), [id], []);
+  const {
+    trip,
+    loading,
+    allTrips,
+    settings,
+    countries,
+    subdivisions,
+    cities,
+    destinations,
+    allDestinations,
+    legs,
+    lodgings,
+    activities,
+    allActivities,
+    places,
+    allPlaces,
+    docs,
+    summaryDocs,
+    allDocs,
+    tasks,
+    allTasks,
+    packingItems,
+    allPackingItems,
+    practicalInfos,
+    budgetLines,
+    memories,
+    expenses,
+  } = useTripData(id, aba);
 
   const counts = useMemo(
     () => ({
@@ -141,12 +119,12 @@ export function TripDetailPage() {
       destinations,
       cities,
       countries,
-      docs: allDocs,
+      docs: summaryDocs,
       tasks,
       transportLegs: legs,
       lodgings,
     }).filter((a) => !a.tripId || a.tripId === trip.id);
-  }, [trip, destinations, cities, countries, allDocs, tasks, legs, lodgings]);
+  }, [trip, destinations, cities, countries, summaryDocs, tasks, legs, lodgings]);
 
   const tripCityIds = useMemo(() => destinations.map((d) => d.cityId), [destinations]);
 
@@ -155,7 +133,7 @@ export function TripDetailPage() {
     [trip, destinations, cities],
   );
 
-  if (trip === undefined) {
+  if (loading) {
     return <p className="text-sm text-[var(--text-muted)]">Carregando viagem...</p>;
   }
 
@@ -175,36 +153,48 @@ export function TripDetailPage() {
   }
 
   const handleStatusChange = async (nextStatus: TripStatus) => {
-    const { unvisitedCountries } = await updateTripStatus(trip.id, nextStatus);
-    toast.success(`Status alterado para "${TRIP_STATUS_META[nextStatus].label}".`);
-    if (nextStatus === 'concluida' && unvisitedCountries.length > 0) {
-      setSuggestedCountries(unvisitedCountries);
-    } else {
-      setSuggestedCountries([]);
+    try {
+      const { unvisitedCountries } = await updateTripStatus(trip.id, nextStatus);
+      toast.success(`Status alterado para "${TRIP_STATUS_META[nextStatus].label}".`);
+      if (nextStatus === 'concluida' && unvisitedCountries.length > 0) {
+        setSuggestedCountries(unvisitedCountries);
+      } else {
+        setSuggestedCountries([]);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao atualizar status da viagem.');
     }
   };
 
   const handleMarkCountryVisited = async (country: Country) => {
-    const res = await updateCountryStatus(country.iso2, 'visitado');
-    setSuggestedCountries((prev) => prev.filter((c) => c.iso2 !== country.iso2));
-    if (res) {
-      toast(`${country.nome}: marcado como visitado.`, {
-        duration: 8000,
-        action: {
-          label: 'Desfazer',
-          onClick: () => {
-            void updateCountryStatus(country.iso2, res.previousStatus);
+    try {
+      const res = await updateCountryStatus(country.iso2, 'visitado');
+      setSuggestedCountries((prev) => prev.filter((c) => c.iso2 !== country.iso2));
+      if (res) {
+        toast(`${country.nome}: marcado como visitado.`, {
+          duration: 8000,
+          action: {
+            label: 'Desfazer',
+            onClick: () => {
+              void updateCountryStatus(country.iso2, res.previousStatus);
+            },
           },
-        },
-      });
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao marcar país como visitado.');
     }
   };
 
   const handleDeleteTrip = async () => {
-    const tripName = trip.nome;
-    await deleteTrip(trip.id);
-    toast.success(`Viagem "${tripName}" excluída.`);
-    navigate('/viagens', { replace: true });
+    try {
+      const tripName = trip.nome;
+      await deleteTrip(trip.id);
+      toast.success(`Viagem "${tripName}" excluída.`);
+      navigate('/viagens', { replace: true });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao excluir viagem.');
+    }
   };
 
   return (

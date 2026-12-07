@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SectionLabel } from '@/components/ui/SectionLabel';
+import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import type { Expense } from '@/types/models';
 import { cn } from '@/utils/cn';
 import { formatMoney, formatPeriodWithoutDuration, formatShortDate } from '@/utils/format';
@@ -33,6 +34,7 @@ export function FinancePage() {
 
   const [yearFilter, setYearFilter] = useState('');
   const [updatingRates, setUpdatingRates] = useState(false);
+  const runUndoableDelete = useUndoableDelete();
   const [listsModalOpen, setListsModalOpen] = useState(false);
   const [expenseModal, setExpenseModal] = useState<{
     open: boolean;
@@ -64,16 +66,10 @@ export function FinancePage() {
   };
 
   const handleDeleteExpense = async (exp: Expense) => {
-    const snapshot = await deleteExpense(exp.id);
-    if (!snapshot) return;
-    toast(`Despesa "${exp.descricao}" excluída.`, {
-      duration: 8000,
-      action: {
-        label: 'Desfazer',
-        onClick: () => {
-          void restoreExpense(snapshot);
-        },
-      },
+    await runUndoableDelete({
+      remove: () => deleteExpense(exp.id),
+      restore: restoreExpense,
+      deletedMessage: `Despesa "${exp.descricao}" excluída.`,
     });
   };
 

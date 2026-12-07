@@ -383,7 +383,7 @@ export function OverviewPage() {
                           />
                         </div>
 
-                        {tripDocsPending.length > 0 && (
+                        {tripDocsPending[0] && (
                           <Badge variant="alert" className="mt-1">
                             <AlertCircle className="h-3 w-3" aria-hidden="true" />
                             {tripDocsPending[0].descricao}

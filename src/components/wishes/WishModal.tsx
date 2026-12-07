@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   WISH_PRIORITY_LABELS,
@@ -8,9 +7,12 @@ import {
   type WishPriority,
 } from '@/db/wishActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { City, Country, Wish } from '@/types/models';
 import { SUPPORTED_CURRENCIES } from '@/utils/currency';
+import { parseDecimalPtBr } from '@/utils/parseDecimal';
+import { formatZodError } from '@/utils/zodError';
 
 interface WishModalProps {
   open: boolean;
@@ -81,8 +83,8 @@ export function WishModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedCost = custoStr.trim() ? Number(custoStr.trim().replace(',', '.')) : undefined;
-    if (parsedCost !== undefined && (Number.isNaN(parsedCost) || parsedCost < 0)) {
+    const parsedCost = custoStr.trim() ? parseDecimalPtBr(custoStr) : undefined;
+    if (custoStr.trim() && (parsedCost === undefined || parsedCost < 0)) {
       toast.error('Informe um custo estimado válido.');
       return;
     }
@@ -106,44 +108,15 @@ export function WishModal({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      let friendly = err instanceof Error ? err.message : 'Erro ao salvar desejo.';
-      try {
-        const parsed = JSON.parse(friendly) as Array<{ message?: string }>;
-        if (Array.isArray(parsed) && parsed[0]?.message) {
-          friendly = parsed[0].message;
-        }
-      } catch {
-        // Mensagem já legível
-      }
-      toast.error(friendly);
+      toast.error(formatZodError(err, 'Erro ao salvar desejo.'));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-wish-form-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-lg overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="modal-wish-form-title" className="font-serif text-xl font-semibold">
-            {wish ? 'Editar desejo' : 'Novo destino desejado'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <Modal open={open} onClose={onClose} title={wish ? 'Editar desejo' : 'Novo destino desejado'} size="lg">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <label className="block">
             <SectionLabel className="mb-1">Título / destino *</SectionLabel>
             <input
@@ -291,7 +264,6 @@ export function WishModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

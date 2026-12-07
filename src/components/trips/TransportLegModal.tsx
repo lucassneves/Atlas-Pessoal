@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   BOOKING_STATUS_LABELS,
@@ -8,6 +8,7 @@ import {
   saveTransportLeg,
 } from '@/db/bookingActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { BookingStatus, TransportLeg, TransportType } from '@/types/models';
 import { calculateFlightDurationMinutes, formatDurationMinutes } from '@/utils/format';
@@ -203,37 +204,20 @@ export function TransportLegModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-transport-title"
+    <Modal
+      open={open}
+      onClose={onClose}
+      subtitle={<SectionLabel>Transporte da viagem</SectionLabel>}
+      title={isEditing ? 'Editar trecho' : 'Novo trecho'}
+      size="2xl"
     >
-      <div className="atlas-card max-h-[92vh] w-full max-w-2xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <SectionLabel>Transporte da viagem</SectionLabel>
-            <h2 id="modal-transport-title" className="font-serif text-xl font-semibold">
-              {isEditing ? 'Editar trecho' : 'Novo trecho'}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+      <datalist id={tzListId}>
+        {timeZones.map((tz) => (
+          <option key={tz} value={tz} />
+        ))}
+      </datalist>
 
-        <datalist id={tzListId}>
-          {timeZones.map((tz) => (
-            <option key={tz} value={tz} />
-          ))}
-        </datalist>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <label className="block">
               <SectionLabel className="mb-1">Tipo</SectionLabel>
@@ -596,7 +580,6 @@ export function TransportLegModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

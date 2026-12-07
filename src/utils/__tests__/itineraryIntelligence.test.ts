@@ -207,9 +207,78 @@ describe('itineraryIntelligence', () => {
     });
 
     expect(suggestions).toHaveLength(1);
-    expect(suggestions[0].place.id).toBe('p-near');
-    expect(suggestions[0].distanceKm).toBeLessThan(1);
-    expect(suggestions[0].anchorTitle).toBe('Plaza Grande');
-    expect(suggestions[0].cityName).toBe('Quito');
+    expect(suggestions[0]?.place.id).toBe('p-near');
+    expect(suggestions[0]?.distanceKm).toBeLessThan(1);
+    expect(suggestions[0]?.anchorTitle).toBe('Plaza Grande');
+    expect(suggestions[0]?.cityName).toBe('Quito');
+  });
+
+  it('suporta múltiplas janelas de horário, virada de meia-noite e sobreposição não adjacente', () => {
+    const placeSplitHours = makePlace({
+      id: 'place-split',
+      diasFecha: [],
+      horario: { geral: '09:00-12:00, 14:00-18:00' },
+    });
+    const placeNightBar = makePlace({
+      id: 'place-night',
+      diasFecha: [],
+      horario: { geral: '18:00-02:00' },
+    });
+
+    const actValidAfternoon = makeActivity({
+      id: 'act-aft',
+      placeId: 'place-split',
+      data: '2026-09-15',
+      inicio: '15:00',
+      fim: '16:30',
+    });
+    const actLunchGap = makeActivity({
+      id: 'act-gap',
+      placeId: 'place-split',
+      data: '2026-09-16',
+      inicio: '12:30',
+      fim: '13:30',
+    });
+    const actLateNight = makeActivity({
+      id: 'act-night',
+      placeId: 'place-night',
+      data: '2026-09-15',
+      inicio: '23:00',
+      fim: '01:00',
+    });
+
+    const resHours = detectItineraryConflicts({
+      trip: baseTrip,
+      activities: [actValidAfternoon, actLunchGap, actLateNight],
+      places: [placeSplitHours, placeNightBar],
+    });
+
+    expect(
+      resHours.all.some((c) => c.kind === 'outside_hours' && c.activityId === 'act-aft'),
+    ).toBe(false);
+    expect(
+      resHours.all.some((c) => c.kind === 'outside_hours' && c.activityId === 'act-night'),
+    ).toBe(false);
+    expect(
+      resHours.all.some((c) => c.kind === 'outside_hours' && c.activityId === 'act-gap'),
+    ).toBe(true);
+
+    // Sobreposição não adjacente: A (09:00-12:00), B (10:00-10:30), C (11:00-11:30)
+    const actA = makeActivity({ id: 'act-a', data: '2026-09-15', inicio: '09:00', fim: '12:00' });
+    const actB = makeActivity({ id: 'act-b', data: '2026-09-15', inicio: '10:00', fim: '10:30' });
+    const actC = makeActivity({ id: 'act-c', data: '2026-09-15', inicio: '11:00', fim: '11:30' });
+
+    const resOverlap = detectItineraryConflicts({
+      trip: baseTrip,
+      activities: [actA, actB, actC],
+      places: [],
+    });
+
+    expect(
+      resOverlap.all.some((c) => c.kind === 'time_overlap' && c.activityId === 'act-b'),
+    ).toBe(true);
+    expect(
+      resOverlap.all.some((c) => c.kind === 'time_overlap' && c.activityId === 'act-c'),
+    ).toBe(true);
   });
 });

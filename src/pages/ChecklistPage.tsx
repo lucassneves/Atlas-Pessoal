@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CheckSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { CheckSquare, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   TASK_PRIORITY_BADGE,
@@ -17,7 +17,9 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
+import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import type { Task } from '@/types/models';
 import { cn } from '@/utils/cn';
 import { formatShortDate } from '@/utils/format';
@@ -111,17 +113,13 @@ export function ChecklistPage() {
     setEditing(null);
   };
 
+  const runUndoableDelete = useUndoableDelete();
+
   const handleDelete = async (task: Task) => {
-    const snapshot = await deleteTask(task.id);
-    if (!snapshot) return;
-    toast(`Tarefa "${task.titulo}" removida.`, {
-      duration: 8000,
-      action: {
-        label: 'Desfazer',
-        onClick: () => {
-          void restoreTask(snapshot);
-        },
-      },
+    await runUndoableDelete({
+      remove: () => deleteTask(task.id),
+      restore: restoreTask,
+      deletedMessage: `Tarefa "${task.titulo}" removida.`,
     });
   };
 
@@ -305,29 +303,13 @@ export function ChecklistPage() {
         </div>
       )}
 
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-global-task-title"
-        >
-          <div className="atlas-card w-full max-w-md bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 id="modal-global-task-title" className="font-serif text-xl font-semibold">
-                {editing ? 'Editar tarefa' : 'Nova tarefa'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Fechar"
-                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Editar tarefa' : 'Nova tarefa'}
+        size="md"
+      >
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               <label className="block">
                 <SectionLabel className="mb-1">Título *</SectionLabel>
                 <input
@@ -388,9 +370,7 @@ export function ChecklistPage() {
                 <Button type="submit">Salvar tarefa</Button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

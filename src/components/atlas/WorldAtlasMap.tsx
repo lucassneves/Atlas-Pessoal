@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { geoPath } from 'd3-geo';
 import { select } from 'd3-selection';
 import 'd3-transition';
@@ -58,6 +58,82 @@ interface HoverTooltip {
   subtitle: string;
 }
 
+interface CountryPathProps {
+  d: string;
+  iso2: string | null;
+  label: string;
+  status: CountryStatus;
+  fill: string;
+  fillOpacity: number;
+  isSelected: boolean;
+  strokeWidth: number;
+  interactive: boolean;
+  onHover: (clientX: number, clientY: number, title: string, subtitle: string) => void;
+  onSelect?: (iso2: string) => void;
+}
+
+const CountryPath = memo(function CountryPath({
+  d,
+  iso2,
+  label,
+  status,
+  fill,
+  fillOpacity,
+  isSelected,
+  strokeWidth,
+  interactive,
+  onHover,
+  onSelect,
+}: CountryPathProps) {
+  const canInteract = interactive && Boolean(iso2);
+  return (
+    <path
+      d={d}
+      fill={fill}
+      fillOpacity={fillOpacity}
+      stroke={isSelected ? 'var(--text-primary)' : 'rgba(255, 255, 255, 0.55)'}
+      strokeWidth={strokeWidth}
+      className={cn(
+        canInteract &&
+          'cursor-pointer transition-opacity hover:brightness-95 focus:outline-none',
+      )}
+      tabIndex={canInteract ? 0 : undefined}
+      role={canInteract ? 'button' : undefined}
+      aria-label={canInteract ? `${label}: ${COUNTRY_STATUS_META[status].label}` : undefined}
+      onMouseMove={
+        interactive
+          ? (e) => onHover(e.clientX, e.clientY, label, COUNTRY_STATUS_META[status].label)
+          : undefined
+      }
+      onClick={
+        canInteract && iso2
+          ? (e) => {
+              e.stopPropagation();
+              onSelect?.(iso2);
+            }
+          : undefined
+      }
+      onKeyDown={
+        canInteract && iso2
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onSelect?.(iso2);
+              }
+            }
+          : undefined
+      }
+    />
+  );
+});
+
+function getZoomBucket(k: number): number {
+  if (k < 2.2) return 0;
+  if (k < 4) return 1;
+  if (k < 7) return 2;
+  return 3;
+}
+
 export function WorldAtlasMap({
   mode,
   countries,
@@ -78,7 +154,11 @@ export function WorldAtlasMap({
   const uid = useId().replace(/:/g, '');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const zoomGroupRef = useRef<SVGGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const liveTransformRef = useRef({ k: 1, x: 0, y: 0 });
+  const zoomBucketRef = useRef(0);
+  const lastFocusNonceRef = useRef<number | null>(null);
 
   const [transform, setTransform] = useState({ k: 1, x: 0, y: 0 });
   const [tooltip, setTooltip] = useState<HoverTooltip | null>(null);
@@ -130,7 +210,7 @@ export function WorldAtlasMap({
     [routeLines, pathGen],
   );
 
-  // Configurar d3-zoom no modo interativo
+  // Configurar d3-zoom no modo interativo com atualização direta de DOM durante o gesto
   useEffect(() => {
     if (mode !== 'interactive' || !svgRef.current) return;
 
@@ -143,6 +223,19 @@ export function WorldAtlasMap({
       ])
       .on('zoom', (event) => {
         const { k, x, y } = event.transform;
+        liveTransformRef.current = { k, x, y };
+        zoomGroupRef.current?.setAttribute('transform', `translate(${x}, ${y}) scale(${k})`);
+
+        const nextBucket = getZoomBucket(k);
+        if (nextBucket !== zoomBucketRef.current) {
+          zoomBucketRef.current = nextBucket;
+          setTransform({ k, x, y });
+        }
+      })
+      .on('end', (event) => {
+        const { k, x, y } = event.transform;
+        liveTransformRef.current = { k, x, y };
+        zoomBucketRef.current = getZoomBucket(k);
         setTransform({ k, x, y });
       });
 
@@ -150,13 +243,16 @@ export function WorldAtlasMap({
     svgSelection.call(behavior);
 
     return () => {
+      svgSelection.interrupt();
       svgSelection.on('.zoom', null);
       zoomBehaviorRef.current = null;
     };
   }, [mode]);
 
-  const applyZoomTransform = (next: { k: number; x: number; y: number }) => {
+  const applyZoomTransform = useCallback((next: { k: number; x: number; y: number }) => {
     if (!svgRef.current || !zoomBehaviorRef.current) {
+      liveTransformRef.current = next;
+      zoomBucketRef.current = getZoomBucket(next.k);
       setTransform(next);
       return;
     }
@@ -167,11 +263,14 @@ export function WorldAtlasMap({
     } catch {
       svgSelection.call(zoomBehaviorRef.current.transform, nextIdentity);
     }
-  };
+  }, []);
 
-  // Responder a comandos externos de foco (continente, país ou reset)
+  // Responder a comandos externos de foco apenas quando nonce mudar
   useEffect(() => {
     if (mode !== 'interactive' || !focusCommand) return;
+    if (lastFocusNonceRef.current === focusCommand.nonce) return;
+    lastFocusNonceRef.current = focusCommand.nonce;
+
     if (focusCommand.type === 'reset') {
       applyZoomTransform({ k: 1, x: 0, y: 0 });
       return;
@@ -184,7 +283,7 @@ export function WorldAtlasMap({
       const target = getCountryViewportTransform(focusCommand.countryIso2);
       if (target) applyZoomTransform(target);
     }
-  }, [focusCommand, mode]);
+  }, [focusCommand, mode, applyZoomTransform]);
 
   const handleZoomStep = (factor: number) => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
@@ -196,23 +295,29 @@ export function WorldAtlasMap({
     }
   };
 
-  const patternIdForStatus = (status: CountryStatus) => `${uid}-pat-${status}`;
+  const patternIdForStatus = useCallback((status: CountryStatus) => `${uid}-pat-${status}`, [uid]);
 
-  const getFillForStatus = (status: CountryStatus) => {
-    if (status === 'visitado') return 'var(--map-visited-bg)';
-    return `url(#${patternIdForStatus(status)})`;
-  };
+  const getFillForStatus = useCallback(
+    (status: CountryStatus) => {
+      if (status === 'visitado') return 'var(--map-visited-bg)';
+      return `url(#${patternIdForStatus(status)})`;
+    },
+    [patternIdForStatus],
+  );
 
-  const isCountryHighlighted = (iso2: string | null, status: CountryStatus): boolean => {
-    if (statusFilter === 'todos') return true;
-    if (statusFilter === 'visitados') return status === 'visitado' || status === 'explorado';
-    if (statusFilter === 'explorados') return status === 'explorado';
-    if (statusFilter === 'desejos') return status === 'desejo';
-    if (statusFilter === 'proximas_viagens') {
-      return Boolean(iso2 && upcomingCountryIso2s?.has(iso2));
-    }
-    return true;
-  };
+  const isCountryHighlighted = useCallback(
+    (iso2: string | null, status: CountryStatus): boolean => {
+      if (statusFilter === 'todos') return true;
+      if (statusFilter === 'visitados') return status === 'visitado' || status === 'explorado';
+      if (statusFilter === 'explorados') return status === 'explorado';
+      if (statusFilter === 'desejos') return status === 'desejo';
+      if (statusFilter === 'proximas_viagens') {
+        return Boolean(iso2 && upcomingCountryIso2s?.has(iso2));
+      }
+      return true;
+    },
+    [statusFilter, upcomingCountryIso2s],
+  );
 
   const showBrazilSubdivisions =
     !highlightCountryIso2s &&
@@ -263,21 +368,19 @@ export function WorldAtlasMap({
     return projected;
   }, [cities, projection, statusFilter, mode, transform.k]);
 
-  const updateTooltipPosition = (
-    clientX: number,
-    clientY: number,
-    title: string,
-    subtitle: string,
-  ) => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    setTooltip({
-      x: Math.min(Math.max(12, clientX - rect.left + 14), Math.max(12, rect.width - 210)),
-      y: Math.min(Math.max(12, clientY - rect.top - 14), Math.max(12, rect.height - 64)),
-      title,
-      subtitle,
-    });
-  };
+  const updateTooltipPosition = useCallback(
+    (clientX: number, clientY: number, title: string, subtitle: string) => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      setTooltip({
+        x: Math.min(Math.max(12, clientX - rect.left + 14), Math.max(12, rect.width - 210)),
+        y: Math.min(Math.max(12, clientY - rect.top - 14), Math.max(12, rect.height - 64)),
+        title,
+        subtitle,
+      });
+    },
+    [],
+  );
 
   const patternScale = mode === 'interactive' ? 1 / Math.max(1, transform.k * 0.75) : 1;
 
@@ -296,7 +399,7 @@ export function WorldAtlasMap({
             'block w-full h-auto',
             mode === 'interactive' ? 'min-h-[340px] max-h-[560px]' : 'max-h-[245px]',
           )}
-          role="img"
+          role="group"
           aria-label="Mapa-múndi do Atlas Pessoal"
           onMouseLeave={() => setTooltip(null)}
         >
@@ -353,7 +456,7 @@ export function WorldAtlasMap({
             </pattern>
           </defs>
 
-          <g transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
+          <g ref={zoomGroupRef} transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
             {/* Fundo da esfera oceânica */}
             <path
               d={spherePath}
@@ -385,50 +488,24 @@ export function WorldAtlasMap({
                     ? 'var(--map-visited-bg)'
                     : 'var(--map-unvisited-bg)'
                   : getFillForStatus(status);
+                const strokeWidth = isSelected
+                  ? 1.5 / transform.k
+                  : 0.55 / Math.max(1, transform.k * 0.8);
 
                 return (
-                  <path
+                  <CountryPath
                     key={item.key}
                     d={item.d}
+                    iso2={item.iso2}
+                    label={label}
+                    status={status}
                     fill={pathFill}
                     fillOpacity={highlighted ? 1 : highlightCountryIso2s ? 0.32 : 0.24}
-                    stroke={isSelected ? 'var(--text-primary)' : 'rgba(255, 255, 255, 0.55)'}
-                    strokeWidth={
-                      isSelected ? 1.5 / transform.k : 0.55 / Math.max(1, transform.k * 0.8)
-                    }
-                    className={cn(
-                      mode === 'interactive' &&
-                        item.iso2 &&
-                        'cursor-pointer transition-opacity hover:brightness-95 focus:outline-none',
-                    )}
-                    tabIndex={mode === 'interactive' && item.iso2 ? 0 : undefined}
-                    role={mode === 'interactive' && item.iso2 ? 'button' : undefined}
-                    aria-label={
-                      mode === 'interactive' && item.iso2
-                        ? `${label}: ${COUNTRY_STATUS_META[status].label}`
-                        : undefined
-                    }
-                    onMouseMove={(e) => {
-                      if (mode !== 'interactive') return;
-                      updateTooltipPosition(
-                        e.clientX,
-                        e.clientY,
-                        label,
-                        COUNTRY_STATUS_META[status].label,
-                      );
-                    }}
-                    onClick={(e) => {
-                      if (mode !== 'interactive' || !item.iso2) return;
-                      e.stopPropagation();
-                      onSelectCountry?.(item.iso2);
-                    }}
-                    onKeyDown={(e) => {
-                      if (mode !== 'interactive' || !item.iso2) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onSelectCountry?.(item.iso2);
-                      }
-                    }}
+                    isSelected={isSelected}
+                    strokeWidth={strokeWidth}
+                    interactive={mode === 'interactive'}
+                    onHover={updateTooltipPosition}
+                    onSelect={onSelectCountry}
                   />
                 );
               })}

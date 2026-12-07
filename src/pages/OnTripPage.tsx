@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { DateTime } from 'luxon';
 import {
   AlertCircle,
@@ -17,8 +16,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BOOKING_STATUS_BADGE, BOOKING_STATUS_LABELS } from '@/db/bookingActions';
-import { db } from '@/db/database';
+import { setOnTripMode, toggleActivityDone } from '@/db/onTripActions';
 import { ACTIVITY_STATUS_LABELS, PLACE_CATEGORY_LABELS } from '@/db/placeActivityActions';
+import { useNow } from '@/hooks/useNow';
+import { useOnTripData } from '@/hooks/useOnTripData';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { Badge } from '@/components/ui/Badge';
@@ -32,30 +33,36 @@ import {
   formatLongDate,
   formatPeriodRange,
 } from '@/utils/format';
-import { findNextUpcomingActivity, resolveActiveOnTrip } from '@/utils/onTripMode';
+import { findNextUpcomingActivity } from '@/utils/onTripMode';
 import { buildTripDayOptions } from '@/utils/tripDays';
 
-export function OnTripPage() {
-  const todayISO = DateTime.local().toISODate() ?? new Date().toISOString().slice(0, 10);
-  const nowHHmm = DateTime.local().toFormat('HH:mm');
+const EMERGENCY_PATTERN = /emerg|embaixada|policia|hospital|sos/;
 
-  const trips = useLiveQuery(() => db.trips.toArray(), [], []);
-  const settings = useLiveQuery(() => db.settings.get('singleton'));
-  const cities = useLiveQuery(() => db.cities.toArray(), [], []);
-  const destinations = useLiveQuery(() => db.tripDestinations.toArray(), [], []);
-  const activities = useLiveQuery(() => db.activities.toArray(), [], []);
-  const transportLegs = useLiveQuery(() => db.transportLegs.toArray(), [], []);
-  const lodgings = useLiveQuery(() => db.lodgings.toArray(), [], []);
-  const docs = useLiveQuery(() => db.travelDocs.toArray(), [], []);
-  const tasks = useLiveQuery(() => db.tasks.toArray(), [], []);
-  const practicalInfos = useLiveQuery(() => db.practicalInfos.toArray(), [], []);
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function OnTripPage() {
+  const { todayISO, nowHHmm } = useNow(60_000);
+  const {
+    trips,
+    settings,
+    cities,
+    activeTrip,
+    destinations,
+    activities,
+    transportLegs,
+    lodgings,
+    docs,
+    tasks,
+    practicalInfos,
+    loading,
+  } = useOnTripData(todayISO);
 
   const [selectedDayOverride, setSelectedDayOverride] = useState<string | null>(null);
-
-  const activeTrip = useMemo(
-    () => resolveActiveOnTrip(trips, settings, todayISO),
-    [trips, settings, todayISO],
-  );
 
   const cityById = useMemo(() => {
     const map = new Map<string, (typeof cities)[number]>();
@@ -64,14 +71,7 @@ export function OnTripPage() {
   }, [cities]);
 
   const tripDays = useMemo(
-    () =>
-      activeTrip
-        ? buildTripDayOptions(
-            activeTrip,
-            destinations.filter((d) => d.tripId === activeTrip.id),
-            cities,
-          )
-        : [],
+    () => (activeTrip ? buildTripDayOptions(activeTrip, destinations, cities) : []),
     [activeTrip, destinations, cities],
   );
 
@@ -80,15 +80,12 @@ export function OnTripPage() {
     if (!activeTrip) return todayISO;
     const hasToday =
       tripDays.some((d) => d.dateISO === todayISO) ||
-      activities.some((a) => a.tripId === activeTrip.id && a.data === todayISO);
+      activities.some((a) => a.data === todayISO);
     if (hasToday) return todayISO;
     return tripDays[0]?.dateISO ?? todayISO;
   }, [selectedDayOverride, activeTrip, tripDays, activities, todayISO]);
 
-  const tripActivities = useMemo(
-    () => (activeTrip ? activities.filter((a) => a.tripId === activeTrip.id) : []),
-    [activities, activeTrip],
-  );
+  const tripActivities = activities;
 
   const dayActivities = useMemo(
     () =>
@@ -112,9 +109,8 @@ export function OnTripPage() {
     if (!activeTrip) return [];
     return transportLegs.filter(
       (l) =>
-        l.tripId === activeTrip.id &&
-        (l.partidaISO.slice(0, 10) === effectiveDateISO ||
-          l.chegadaISO.slice(0, 10) === effectiveDateISO),
+        l.partidaISO.slice(0, 10) === effectiveDateISO ||
+        l.chegadaISO.slice(0, 10) === effectiveDateISO,
     );
   }, [transportLegs, activeTrip, effectiveDateISO]);
 
@@ -122,68 +118,55 @@ export function OnTripPage() {
     if (!activeTrip) return [];
     return lodgings.filter(
       (l) =>
-        l.tripId === activeTrip.id &&
         l.situacao !== 'cancelada' &&
         effectiveDateISO >= l.checkIn.slice(0, 10) &&
         effectiveDateISO <= l.checkOut.slice(0, 10),
     );
   }, [lodgings, activeTrip, effectiveDateISO]);
 
-  const tripDocs = useMemo(
-    () =>
-      activeTrip
-        ? docs.filter((d) => d.tripId === activeTrip.id || d.escopo === 'pessoal')
-        : [],
-    [docs, activeTrip],
-  );
+  const tripDocs = docs;
 
-  const pendingTasks = useMemo(
-    () => (activeTrip ? tasks.filter((t) => t.tripId === activeTrip.id && !t.feita) : []),
-    [tasks, activeTrip],
-  );
+  const pendingTasks = useMemo(() => tasks.filter((t) => !t.feita), [tasks]);
 
-  const tripPracticalInfos = useMemo(
-    () => (activeTrip ? practicalInfos.filter((p) => p.tripId === activeTrip.id) : []),
-    [practicalInfos, activeTrip],
-  );
+  const tripPracticalInfos = practicalInfos;
 
   const emergencyInfos = useMemo(
     () =>
-      tripPracticalInfos.filter(
-        (info) =>
-          info.categoria.toLowerCase().includes('emerg') ||
-          info.titulo.toLowerCase().includes('emerg') ||
-          info.titulo.toLowerCase().includes('embaixada'),
-      ),
+      tripPracticalInfos.filter((info) => {
+        const cat = normalizeSearchText(info.categoria);
+        const title = normalizeSearchText(info.titulo);
+        return EMERGENCY_PATTERN.test(cat) || EMERGENCY_PATTERN.test(title);
+      }),
     [tripPracticalInfos],
   );
 
   const handleModeChange = async (value: string) => {
     setSelectedDayOverride(null);
-    await db.settings.update('singleton', {
-      modoEmViagem: value,
-      updatedAt: new Date().toISOString(),
-    });
-    toast.success(
-      value === 'off'
-        ? 'Modo Em viagem desativado.'
-        : value === 'auto'
-          ? 'Modo Em viagem em detecção automática.'
-          : 'Modo Em viagem ativado para a viagem selecionada.',
-    );
+    try {
+      await setOnTripMode(value);
+      toast.success(
+        value === 'off'
+          ? 'Modo Em viagem desativado.'
+          : value === 'auto'
+            ? 'Modo Em viagem em detecção automática.'
+            : 'Modo Em viagem ativado para a viagem selecionada.',
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao atualizar modo Em viagem.');
+    }
   };
 
   const handleToggleActivityDone = async (act: Activity) => {
-    const nextStatus = act.situacao === 'realizada' ? 'planejada' : 'realizada';
-    await db.activities.update(act.id, {
-      situacao: nextStatus,
-      updatedAt: new Date().toISOString(),
-    });
-    toast.success(
-      nextStatus === 'realizada'
-        ? `"${act.titulo}" marcada como realizada.`
-        : `"${act.titulo}" retornou para planejada.`,
-    );
+    try {
+      const nextStatus = await toggleActivityDone(act);
+      toast.success(
+        nextStatus === 'realizada'
+          ? `"${act.titulo}" marcada como realizada.`
+          : `"${act.titulo}" retornou para planejada.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao atualizar atividade.');
+    }
   };
 
   const currentMode = settings?.modoEmViagem ?? 'auto';
@@ -219,7 +202,9 @@ export function OnTripPage() {
         }
       />
 
-      {!activeTrip ? (
+      {loading ? (
+        <p className="text-sm text-[var(--text-muted)]">Carregando painel Em viagem…</p>
+      ) : !activeTrip ? (
         <EmptyState
           icon={<Compass className="h-5 w-5" />}
           title={

@@ -15,5 +15,11 @@ export default defineConfig({
     globals: true,
     css: false,
     testTimeout: 15000,
+    restoreMocks: true,
+    unstubGlobals: true,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html'],
+    },
   },
 });

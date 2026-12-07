@@ -69,8 +69,8 @@ describe('bookingActions (Transporte, Hospedagem e Reservas)', () => {
       .filter((e) => e.origemReservaId === leg.id)
       .toArray();
     expect(linkedExpenses).toHaveLength(1);
-    expect(linkedExpenses[0].status).toBe('previsto');
-    expect(linkedExpenses[0].valorBRL).toBeCloseTo(2808.2, 2);
+    expect(linkedExpenses[0]?.status).toBe('previsto');
+    expect(linkedExpenses[0]?.valorBRL).toBeCloseTo(2808.2, 2);
 
     await saveTransportLeg(
       {
@@ -94,7 +94,7 @@ describe('bookingActions (Transporte, Hospedagem e Reservas)', () => {
       .equals('trip-mexico')
       .filter((e) => e.origemReservaId === leg.id)
       .toArray();
-    expect(linkedExpenses[0].status).toBe('pago');
+    expect(linkedExpenses[0]?.status).toBe('pago');
 
     // Criar outro trecho apenas previsto para testar Undo com exclusão da despesa prevista
     const leg2 = await saveTransportLeg(
@@ -172,8 +172,8 @@ describe('bookingActions (Transporte, Hospedagem e Reservas)', () => {
       .filter((e) => e.origemReservaId === lodg.id)
       .toArray();
     expect(exp).toHaveLength(1);
-    expect(exp[0].categoria).toBe('Hospedagem');
-    expect(exp[0].status).toBe('previsto');
+    expect(exp[0]?.categoria).toBe('Hospedagem');
+    expect(exp[0]?.status).toBe('previsto');
 
     const snapshot = await deleteLodging(lodg.id, db);
     expect(await db.lodgings.get(lodg.id)).toBeUndefined();

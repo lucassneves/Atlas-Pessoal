@@ -42,7 +42,7 @@ describe('Fluxos da Fase 6 (Documentos/Vistos, Checklist/Mala, Informações pr�
     fireEvent.click(screen.getByRole('button', { name: /Marcar obtido/i }));
     await waitFor(async () => {
       const docs = await db.travelDocs.where('tripId').equals('trip-equador-colombia').toArray();
-      expect(docs[0].situacao).toBe('obtido');
+      expect(docs[0]?.situacao).toBe('obtido');
     });
   });
 
@@ -81,8 +81,11 @@ describe('Fluxos da Fase 6 (Documentos/Vistos, Checklist/Mala, Informações pr�
 
     // Aplicar modelo na mala
     const modelButtons = screen.getAllByRole('button', { name: /Modelo ou outra viagem/i });
-    fireEvent.click(modelButtons[1]);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Aplicar' })[0]);
+    expect(modelButtons[1]).toBeDefined();
+    fireEvent.click(modelButtons[1]!);
+    const applyBtns = screen.getAllByRole('button', { name: 'Aplicar' });
+    expect(applyBtns[0]).toBeDefined();
+    fireEvent.click(applyBtns[0]!);
 
     await waitFor(() => {
       expect(screen.getByText(/Passaporte e cópia de referência/i)).toBeInTheDocument();
@@ -164,7 +167,9 @@ describe('Fluxos da Fase 6 (Documentos/Vistos, Checklist/Mala, Informações pr�
       expect(screen.getByRole('heading', { name: 'Checklist' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getAllByRole('button', { name: /Nova tarefa/i })[0]);
+    const newTaskBtns = screen.getAllByRole('button', { name: /Nova tarefa/i });
+    expect(newTaskBtns[0]).toBeDefined();
+    fireEvent.click(newTaskBtns[0]!);
     fireEvent.change(screen.getByPlaceholderText(/Renovar passaporte/i), {
       target: { value: 'Separar comprovante financeiro' },
     });

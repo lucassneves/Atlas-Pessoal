@@ -21,7 +21,37 @@ import type {
   Wish,
 } from '@/types/models';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+const V1_STORES = {
+  countries: 'iso2, status, continente, isTerritorio, nome',
+  subdivisions: 'id, countryIso2, tipo, status, nome',
+  cities: 'id, countryIso2, subdivisionId, status, nome',
+  trips: 'id, status, inicio, fim, nome',
+  tripDestinations: 'id, tripId, cityId, ordem',
+  places: 'id, countryIso2, cityId, tripId, situacao, categoria, isCasa',
+  activities: 'id, tripId, placeId, cityId, data, situacao',
+  transportLegs: 'id, tripId, tipo, partidaISO, situacao',
+  lodgings: 'id, tripId, cityId, checkIn, checkOut, situacao',
+  travelDocs: 'id, escopo, tripId, tipo, situacao, validade',
+  tasks: 'id, tripId, feita, prioridade, prazo',
+  packingItems: 'id, tripId, categoria, ok',
+  practicalInfos: 'id, tripId, categoria, countryIso2',
+  expenses: 'id, tripId, cityId, status, categoria, data, origemPlaceId, origemActivityId',
+  budgetLines: 'id, tripId, categoria, cityId',
+  memories: 'id, tripId, placeId, data, favorita',
+  wishes: 'id, countryIso2, cityId, prioridade',
+  routeLines: 'id, tripId, data',
+  settings: 'id',
+};
+
+const V2_STORES = {
+  ...V1_STORES,
+  tripDestinations: 'id, tripId, cityId, ordem, [tripId+ordem]',
+  activities: 'id, tripId, placeId, cityId, data, situacao, [tripId+data]',
+  expenses:
+    'id, tripId, cityId, status, categoria, data, origemPlaceId, origemActivityId, [tripId+data]',
+};
 
 export class AtlasPessoalDB extends Dexie {
   countries!: EntityTable<Country, 'iso2'>;
@@ -47,27 +77,19 @@ export class AtlasPessoalDB extends Dexie {
   constructor(name = 'AtlasPessoalDB') {
     super(name);
 
-    this.version(SCHEMA_VERSION).stores({
-      countries: 'iso2, status, continente, isTerritorio, nome',
-      subdivisions: 'id, countryIso2, tipo, status, nome',
-      cities: 'id, countryIso2, subdivisionId, status, nome',
-      trips: 'id, status, inicio, fim, nome',
-      tripDestinations: 'id, tripId, cityId, ordem',
-      places: 'id, countryIso2, cityId, tripId, situacao, categoria, isCasa',
-      activities: 'id, tripId, placeId, cityId, data, situacao',
-      transportLegs: 'id, tripId, tipo, partidaISO, situacao',
-      lodgings: 'id, tripId, cityId, checkIn, checkOut, situacao',
-      travelDocs: 'id, escopo, tripId, tipo, situacao, validade',
-      tasks: 'id, tripId, feita, prioridade, prazo',
-      packingItems: 'id, tripId, categoria, ok',
-      practicalInfos: 'id, tripId, categoria, countryIso2',
-      expenses: 'id, tripId, cityId, status, categoria, data, origemPlaceId, origemActivityId',
-      budgetLines: 'id, tripId, categoria, cityId',
-      memories: 'id, tripId, placeId, data, favorita',
-      wishes: 'id, countryIso2, cityId, prioridade',
-      routeLines: 'id, tripId, data',
-      settings: 'id',
-    });
+    this.version(1).stores(V1_STORES);
+
+    this.version(SCHEMA_VERSION)
+      .stores(V2_STORES)
+      .upgrade(async (tx) => {
+        await tx
+          .table('settings')
+          .where('id')
+          .equals('singleton')
+          .modify((row: Settings) => {
+            row.schemaVersion = SCHEMA_VERSION;
+          });
+      });
   }
 }
 

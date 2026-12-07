@@ -1,6 +1,12 @@
 import { DateTime } from 'luxon';
 import type { Activity, Settings, Trip } from '@/types/models';
 
+export const ACTIVITY_DONE_OR_SKIPPED_STATUSES = new Set<Activity['situacao']>([
+  'realizada',
+  'cancelada',
+  'nao_realizada',
+]);
+
 export function resolveActiveOnTrip(
   trips: Trip[],
   settings?: Settings,
@@ -41,13 +47,19 @@ export function findNextUpcomingActivity(
   dayActivities: Activity[],
   nowHHmm: string = DateTime.local().toFormat('HH:mm'),
 ): Activity | null {
-  const pending = dayActivities.filter(
-    (a) => a.situacao !== 'realizada' && a.situacao !== 'cancelada' && a.situacao !== 'nao_realizada',
-  );
+  const pending = dayActivities
+    .filter((a) => !ACTIVITY_DONE_OR_SKIPPED_STATUSES.has(a.situacao))
+    .sort((a, b) => {
+      if (a.inicio && b.inicio) return a.inicio.localeCompare(b.inicio);
+      if (a.inicio) return -1;
+      if (b.inicio) return 1;
+      return (a.ordem ?? 0) - (b.ordem ?? 0);
+    });
   if (pending.length === 0) return null;
 
   const timedUpcoming = pending.find((a) => a.inicio && a.inicio >= nowHHmm);
   if (timedUpcoming) return timedUpcoming;
 
-  return pending[0] ?? null;
+  const untimedPending = pending.find((a) => !a.inicio);
+  return untimedPending ?? null;
 }

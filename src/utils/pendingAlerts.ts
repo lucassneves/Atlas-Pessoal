@@ -59,6 +59,31 @@ const SEVERITY_RANK: Record<PendingAlertSeverity, number> = {
   info: 2,
 };
 
+function vaccineDocCoversRequirement(
+  doc: TravelDoc,
+  tripId: string,
+  countryIso2: string,
+  requirementText: string,
+): boolean {
+  if (doc.tipo !== 'vacina') return false;
+  if (doc.tripId === tripId) return true;
+  if (doc.paisEmissor && doc.paisEmissor === countryIso2) return true;
+
+  const desc = doc.descricao
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const req = requirementText
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (req.includes('febre amarela')) {
+    return desc.includes('febre amarela') || desc.includes('civp') || desc.includes('amarela');
+  }
+  return desc.includes(req);
+}
+
 export function computePendingAlerts(
   input: PendingAlertsInput,
   todayISO = DateTime.now().toISODate() ?? new Date().toISOString().slice(0, 10),
@@ -82,27 +107,44 @@ export function computePendingAlerts(
   const activeTripIds = new Set(activeTrips.map((t) => t.id));
   const today = DateTime.fromISO(todayISO, { zone: 'utc' }).startOf('day');
 
+  const destCountByTrip = new Map<string, number>();
+  const tripCountriesMap = new Map<string, string[]>();
+  const tripCountrySets = new Map<string, Set<string>>();
+
+  for (const d of destinations) {
+    destCountByTrip.set(d.tripId, (destCountByTrip.get(d.tripId) ?? 0) + 1);
+    const iso = cityById.get(d.cityId)?.countryIso2;
+    if (iso && iso !== 'BR') {
+      let set = tripCountrySets.get(d.tripId);
+      if (!set) {
+        set = new Set<string>();
+        tripCountrySets.set(d.tripId, set);
+      }
+      set.add(iso);
+    }
+  }
+  for (const [tId, set] of tripCountrySets.entries()) {
+    tripCountriesMap.set(tId, Array.from(set));
+  }
+
   // 1. Viagens em planejamento sem destinos
   for (const trip of activeTrips) {
-    if (trip.status === 'planejamento') {
-      const hasDest = destinations.some((d) => d.tripId === trip.id);
-      if (!hasDest) {
-        alerts.push({
-          id: `missing-dest-${trip.id}`,
-          kind: 'missing_destinations',
-          severity: 'medium',
-          title: 'Adicionar os destinos da viagem',
-          subtitle: trip.nome,
-          to: `/viagens/${trip.id}/destinos`,
-          tripId: trip.id,
-        });
-      }
+    if (trip.status === 'planejamento' && (destCountByTrip.get(trip.id) ?? 0) === 0) {
+      alerts.push({
+        id: `missing-dest-${trip.id}`,
+        kind: 'missing_destinations',
+        severity: 'medium',
+        title: 'Adicionar os destinos da viagem',
+        subtitle: trip.nome,
+        to: `/viagens/${trip.id}/destinos`,
+        tripId: trip.id,
+      });
     }
   }
 
   // 2. Documentos não obtidos (pessoais ou de viagens ativas) e alertas de validade/prazo
   for (const doc of docs) {
-    if (doc.escopo === 'viagem' && doc.tripId && !activeTripIds.has(doc.tripId)) {
+    if (doc.tripId && !activeTripIds.has(doc.tripId)) {
       continue;
     }
 
@@ -129,7 +171,7 @@ export function computePendingAlerts(
         to: docRoute,
         tripId: doc.tripId,
       });
-    } else if (baseAlerts.length > 0) {
+    } else if (baseAlerts[0]) {
       alerts.push({
         id: `doc-val-${doc.id}`,
         kind: 'document_validity',
@@ -144,13 +186,8 @@ export function computePendingAlerts(
     // Passaporte pessoal também é validado contra todas as viagens internacionais ativas
     if (doc.escopo === 'pessoal' && doc.tipo === 'passaporte' && doc.validade) {
       for (const trip of activeTrips) {
-        const tripCountries = new Set(
-          destinations
-            .filter((d) => d.tripId === trip.id)
-            .map((d) => cityById.get(d.cityId)?.countryIso2)
-            .filter((iso): iso is string => Boolean(iso && iso !== 'BR')),
-        );
-        if (tripCountries.size === 0) continue;
+        const tripCountries = tripCountriesMap.get(trip.id);
+        if (!tripCountries || tripCountries.length === 0) continue;
 
         const passportAlerts = evaluateTravelDocAlerts(doc, trip, todayISO).filter(
           (a) => a.code === 'expires_before_trip' || a.code === 'passport_six_months',
@@ -171,20 +208,11 @@ export function computePendingAlerts(
   }
 
   // 3. Regras de entrada e vistos por país internacional das viagens ativas
-  const hasObtainedVaccine = docs.some((d) => d.tipo === 'vacina' && d.situacao === 'obtido');
+  const obtainedVaccines = docs.filter((d) => d.tipo === 'vacina' && d.situacao === 'obtido');
 
   for (const trip of activeTrips) {
-    const tripCountryIso2s = Array.from(
-      new Set(
-        destinations
-          .filter((d) => d.tripId === trip.id)
-          .map((d) => cityById.get(d.cityId)?.countryIso2)
-          .filter((iso): iso is string => Boolean(iso && iso !== 'BR')),
-      ),
-    );
-
+    const tripCountryIso2s = tripCountriesMap.get(trip.id) ?? [];
     const tripDocs = docs.filter((d) => d.tripId === trip.id);
-    const hasTripVaccineDoc = tripDocs.some((d) => d.tipo === 'vacina');
 
     for (const iso2 of tripCountryIso2s) {
       const country = countryByIso2.get(iso2);
@@ -209,16 +237,24 @@ export function computePendingAlerts(
       const vaccineReq = visaRule.requisitos.find((req) =>
         /vacina|febre amarela/i.test(req),
       );
-      if (vaccineReq && !hasObtainedVaccine && !hasTripVaccineDoc) {
-        alerts.push({
-          id: `visa-vaccine-${trip.id}-${iso2}`,
-          kind: 'visa_requirement',
-          severity: 'high',
-          title: `${vaccineReq} exigido para ${country.nome}`,
-          subtitle: trip.nome,
-          to: `/viagens/${trip.id}/documentos`,
-          tripId: trip.id,
-        });
+      if (vaccineReq) {
+        const hasObtainedMatch = obtainedVaccines.some((d) =>
+          vaccineDocCoversRequirement(d, trip.id, iso2, vaccineReq),
+        );
+        const hasTripVaccineDoc = tripDocs.some((d) =>
+          vaccineDocCoversRequirement(d, trip.id, iso2, vaccineReq),
+        );
+        if (!hasObtainedMatch && !hasTripVaccineDoc) {
+          alerts.push({
+            id: `visa-vaccine-${trip.id}-${iso2}`,
+            kind: 'visa_requirement',
+            severity: 'high',
+            title: `${vaccineReq} exigido para ${country.nome}`,
+            subtitle: trip.nome,
+            to: `/viagens/${trip.id}/documentos`,
+            tripId: trip.id,
+          });
+        }
       }
 
       if (!visaRule.semVisto) {

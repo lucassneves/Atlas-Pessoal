@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Briefcase, Plus, Search } from 'lucide-react';
@@ -29,15 +29,16 @@ export function TripsPage() {
   const [filter, setFilter] = useState<FilterTab>('todas');
   const [query, setQuery] = useState('');
   const [newModalOpen, setNewModalOpen] = useState(false);
+  const modalOpen = newModalOpen || searchParams.get('nova') === '1';
 
-  useEffect(() => {
+  const handleCloseNewModal = () => {
+    setNewModalOpen(false);
     if (searchParams.get('nova') === '1') {
-      setNewModalOpen(true);
       const next = new URLSearchParams(searchParams);
       next.delete('nova');
       setSearchParams(next, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  };
 
   const trips = useLiveQuery(() => db.trips.toArray(), [], []);
   const destinations = useLiveQuery(() => db.tripDestinations.toArray(), [], []);
@@ -225,8 +226,8 @@ export function TripsPage() {
       )}
 
       <TripFormModal
-        open={newModalOpen}
-        onClose={() => setNewModalOpen(false)}
+        open={modalOpen}
+        onClose={handleCloseNewModal}
         onSaved={(created) => navigate(`/viagens/${created.id}/resumo`)}
       />
     </div>

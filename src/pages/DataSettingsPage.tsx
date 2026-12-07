@@ -1,100 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  AlertTriangle,
-  Calendar,
-  Compass,
-  Database,
-  Download,
-  FileSpreadsheet,
-  Home,
-  Lock,
-  ShieldCheck,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { AlertTriangle, Calendar, Compass, FileSpreadsheet, Home } from 'lucide-react';
+import slugify from 'slugify';
 import { toast } from 'sonner';
-import { db, SCHEMA_VERSION } from '@/db/database';
+import { db } from '@/db/database';
 import { useTheme } from '@/hooks/useTheme';
-import {
-  clearAllUserData,
-  estimateBackupSizeBytes,
-  exportDatabaseToBackupJson,
-  importBackupData,
-  inspectBackupJson,
-  isBackupReminderDue,
-  type BackupInspectionResult,
-} from '@/services/backupService';
-import {
-  buildExpensesCsv,
-  buildTripIcs,
-  downloadTextFile,
-} from '@/services/exportService';
+import { isBackupReminderDue } from '@/services/backupService';
+import { buildExpensesCsv, buildTripIcs, downloadTextFile } from '@/services/exportService';
+import { DangerZoneCard } from '@/pages/settings/DangerZoneCard';
+import { ExportBackupCard } from '@/pages/settings/ExportBackupCard';
+import { ImportBackupCard } from '@/pages/settings/ImportBackupCard';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { ThemePreference } from '@/types/models';
 import { cn } from '@/utils/cn';
-import { formatDateTime } from '@/utils/format';
-
-function formatBytes(bytes: number | null): string {
-  if (bytes === null || !Number.isFinite(bytes)) return 'Calculando…';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-async function readSelectedFileText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Falha ao ler arquivo selecionado.'));
-    reader.readAsText(file);
-  });
-}
+import { parseDecimalPtBr } from '@/utils/parseDecimal';
 
 export function DataSettingsPage() {
   const settings = useLiveQuery(() => db.settings.get('singleton'));
   const trips = useLiveQuery(() => db.trips.orderBy('nome').toArray(), [], []);
   const { preference, setTheme } = useTheme();
 
-  const [casaNome, setCasaNome] = useState('');
-  const [casaLat, setCasaLat] = useState('');
-  const [casaLon, setCasaLon] = useState('');
-  const [limiteDiaCargaH, setLimiteDiaCargaH] = useState('10');
-  const [raioSugestaoKm, setRaioSugestaoKm] = useState('3');
-  const [modoEmViagem, setModoEmViagem] = useState('auto');
-  const [persisted, setPersisted] = useState<boolean | null>(null);
-  const [estimatedSizeBytes, setEstimatedSizeBytes] = useState<number | null>(null);
+  // Rascunhos opcionais sobre settings para evitar sincronização via setState em useEffect
+  const [casaNomeDraft, setCasaNomeDraft] = useState<string | null>(null);
+  const [casaLatDraft, setCasaLatDraft] = useState<string | null>(null);
+  const [casaLonDraft, setCasaLonDraft] = useState<string | null>(null);
+  const [limiteDiaCargaHDraft, setLimiteDiaCargaHDraft] = useState<string | null>(null);
+  const [raioSugestaoKmDraft, setRaioSugestaoKmDraft] = useState<string | null>(null);
+  const [modoEmViagemDraft, setModoEmViagemDraft] = useState<string | null>(null);
 
-  // Backup Export
-  const [protectWithPassword, setProtectWithPassword] = useState(false);
-  const [exportPassword, setExportPassword] = useState('');
-  const [exportPasswordConfirm, setExportPasswordConfirm] = useState('');
-  const [exporting, setExporting] = useState(false);
-
-  // Backup Import
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [importFilename, setImportFilename] = useState('');
-  const [importRawText, setImportRawText] = useState('');
-  const [importPassword, setImportPassword] = useState('');
-  const [inspection, setInspection] = useState<BackupInspectionResult | null>(null);
-  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
+  const casaNome = casaNomeDraft ?? settings?.casa.nome ?? '';
+  const casaLat = casaLatDraft ?? (settings ? String(settings.casa.lat) : '');
+  const casaLon = casaLonDraft ?? (settings ? String(settings.casa.lon) : '');
+  const limiteDiaCargaH = limiteDiaCargaHDraft ?? String(settings?.limiteDiaCargaH ?? 10);
+  const raioSugestaoKm = raioSugestaoKmDraft ?? String(settings?.raioSugestaoKm ?? 3);
+  const modoEmViagem = modoEmViagemDraft ?? settings?.modoEmViagem ?? 'auto';
 
   // Exportações CSV & ICS
   const [csvTripId, setCsvTripId] = useState('');
   const [icsTripId, setIcsTripId] = useState('');
-
-  // Apagar tudo
-  const [wipeStepOpen, setWipeStepOpen] = useState(false);
-  const [wipeConfirmText, setWipeConfirmText] = useState('');
+  const effectiveIcsTripId = icsTripId || trips[0]?.id || '';
 
   const counts = useLiveQuery(async () => {
     const [countries, subdivisions, cities, tripsCount, places, activities, docs, expenses] =
@@ -111,228 +58,110 @@ export function DataSettingsPage() {
     return { countries, subdivisions, cities, trips: tripsCount, places, activities, docs, expenses };
   });
 
-  useEffect(() => {
-    if (!settings) return;
-    setCasaNome(settings.casa.nome);
-    setCasaLat(String(settings.casa.lat));
-    setCasaLon(String(settings.casa.lon));
-    setLimiteDiaCargaH(String(settings.limiteDiaCargaH ?? 10));
-    setRaioSugestaoKm(String(settings.raioSugestaoKm ?? 3));
-    setModoEmViagem(settings.modoEmViagem ?? 'auto');
-  }, [settings]);
-
-  useEffect(() => {
-    if (!icsTripId && trips.length > 0) {
-      setIcsTripId(trips[0].id);
-    }
-  }, [trips, icsTripId]);
-
-  useEffect(() => {
-    if (navigator.storage?.persisted) {
-      navigator.storage.persisted().then(setPersisted).catch(() => setPersisted(null));
-    }
-
-    const computeSize = async () => {
-      try {
-        if (navigator.storage?.estimate) {
-          const est = await navigator.storage.estimate();
-          if (typeof est.usage === 'number' && est.usage > 0) {
-            setEstimatedSizeBytes(est.usage);
-            return;
-          }
-        }
-      } catch {
-        // Fallback abaixo
-      }
-      const bytes = await estimateBackupSizeBytes();
-      setEstimatedSizeBytes(bytes);
-    };
-
-    void computeSize();
-  }, [counts]);
-
   const reminder = useMemo(() => isBackupReminderDue(settings), [settings]);
 
   const handleSaveHome = async (e: React.FormEvent) => {
     e.preventDefault();
-    const lat = Number(casaLat.replace(',', '.'));
-    const lon = Number(casaLon.replace(',', '.'));
-    if (!casaNome.trim() || Number.isNaN(lat) || Number.isNaN(lon)) {
-      toast.error('Informe nome, latitude e longitude válidos.');
+    const lat = parseDecimalPtBr(casaLat);
+    const lon = parseDecimalPtBr(casaLon);
+    if (
+      !casaNome.trim() ||
+      lat === undefined ||
+      lon === undefined ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180
+    ) {
+      toast.error('Informe nome, latitude (-90 a 90) e longitude (-180 a 180) válidos.');
       return;
     }
 
-    await db.settings.update('singleton', {
-      casa: { nome: casaNome.trim(), lat, lon },
-      updatedAt: new Date().toISOString(),
-    });
-    toast.success('Localização de casa atualizada.');
+    try {
+      await db.settings.update('singleton', {
+        casa: { nome: casaNome.trim(), lat, lon },
+        updatedAt: new Date().toISOString(),
+      });
+      setCasaNomeDraft(null);
+      setCasaLatDraft(null);
+      setCasaLonDraft(null);
+      toast.success('Localização de casa atualizada.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao atualizar localização de casa.');
+    }
   };
 
   const handleSaveSmartSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    const hours = Number(limiteDiaCargaH.replace(',', '.'));
-    const radius = Number(raioSugestaoKm.replace(',', '.'));
-    if (Number.isNaN(hours) || hours < 1 || hours > 24) {
+    const hours = parseDecimalPtBr(limiteDiaCargaH);
+    const radius = parseDecimalPtBr(raioSugestaoKm);
+    if (hours === undefined || hours < 1 || hours > 24) {
       toast.error('Limite de horas por dia deve ficar entre 1 e 24 h.');
       return;
     }
-    if (Number.isNaN(radius) || radius < 0.5 || radius > 50) {
+    if (radius === undefined || radius < 0.5 || radius > 50) {
       toast.error('Raio de sugestão deve ficar entre 0,5 e 50 km.');
       return;
     }
 
-    await db.settings.update('singleton', {
-      limiteDiaCargaH: hours,
-      raioSugestaoKm: radius,
-      modoEmViagem,
-      updatedAt: new Date().toISOString(),
-    });
-    toast.success('Preferências de roteiro e modo Em viagem salvas.');
-  };
-
-  const handleRequestPersistence = async () => {
-    if (!navigator.storage?.persist) {
-      toast.info('Seu navegador não expõe a API navigator.storage.persist().');
-      return;
-    }
-    const granted = await navigator.storage.persist();
-    setPersisted(granted);
-    if (granted) {
-      toast.success('Armazenamento persistente ativado neste aparelho.');
-    } else {
-      toast.info('O navegador manteve armazenamento padrão. Faça backups JSON regulares.');
-    }
-  };
-
-  const handleExportJson = async () => {
-    if (protectWithPassword) {
-      if (exportPassword.trim().length < 4) {
-        toast.error('Informe uma senha com pelo menos 4 caracteres.');
-        return;
-      }
-      if (exportPassword !== exportPasswordConfirm) {
-        toast.error('A confirmação da senha não confere.');
-        return;
-      }
-    }
-
-    setExporting(true);
     try {
-      const result = await exportDatabaseToBackupJson({
-        password: protectWithPassword ? exportPassword : undefined,
+      await db.settings.update('singleton', {
+        limiteDiaCargaH: hours,
+        raioSugestaoKm: radius,
+        modoEmViagem,
+        updatedAt: new Date().toISOString(),
       });
-      downloadTextFile(result.json, result.filename, 'application/json;charset=utf-8');
-      setExportPassword('');
-      setExportPasswordConfirm('');
-      toast.success(
-        result.encrypted
-          ? 'Backup criptografado (AES-GCM) exportado.'
-          : 'Backup completo JSON exportado.',
-      );
+      setLimiteDiaCargaHDraft(null);
+      setRaioSugestaoKmDraft(null);
+      setModoEmViagemDraft(null);
+      toast.success('Preferências de roteiro e modo Em viagem salvas.');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao exportar backup.');
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handlePickBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportError(null);
-    setImportPassword('');
-    setImportFilename(file.name);
-
-    try {
-      const raw = await readSelectedFileText(file);
-      setImportRawText(raw);
-      const res = await inspectBackupJson(raw);
-      setInspection(res);
-    } catch (err) {
-      setInspection(null);
-      setImportError(err instanceof Error ? err.message : 'Arquivo inválido.');
-    }
-  };
-
-  const handleUnlockEncryptedBackup = async () => {
-    if (!importRawText) return;
-    setImportError(null);
-    try {
-      const res = await inspectBackupJson(importRawText, importPassword);
-      setInspection(res);
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Senha incorreta.');
-    }
-  };
-
-  const handleConfirmImport = async () => {
-    if (!inspection || inspection.status !== 'ready') return;
-    setImporting(true);
-    try {
-      await importBackupData(inspection.data, importMode);
-      toast.success(
-        importMode === 'replace'
-          ? 'Dados substituídos pelo backup com sucesso.'
-          : 'Backup mesclado aos dados atuais com sucesso.',
-      );
-      setInspection(null);
-      setImportRawText('');
-      setImportFilename('');
-      setImportPassword('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao importar backup.');
-    } finally {
-      setImporting(false);
+      toast.error(err instanceof Error ? err.message : 'Erro ao salvar preferências.');
     }
   };
 
   const handleExportCsv = async () => {
-    const [allExpenses, allTrips, allCities] = await Promise.all([
-      db.expenses.toArray(),
-      db.trips.toArray(),
-      db.cities.toArray(),
-    ]);
-    const filtered = csvTripId
-      ? allExpenses.filter((e) => e.tripId === csvTripId)
-      : allExpenses;
+    try {
+      const [allExpenses, allTrips, allCities] = await Promise.all([
+        db.expenses.toArray(),
+        db.trips.toArray(),
+        db.cities.toArray(),
+      ]);
+      const filtered = csvTripId
+        ? allExpenses.filter((e) => e.tripId === csvTripId)
+        : allExpenses;
 
-    const csv = buildExpensesCsv(filtered, allTrips, allCities);
-    const slug = new Date().toISOString().slice(0, 10);
-    downloadTextFile(csv, `atlas-pessoal-despesas-${slug}.csv`, 'text/csv;charset=utf-8');
-    toast.success(`CSV exportado (${filtered.length} lançamentos).`);
+      const csv = buildExpensesCsv(filtered, allTrips, allCities);
+      const slug = new Date().toISOString().slice(0, 10);
+      downloadTextFile(csv, `atlas-pessoal-despesas-${slug}.csv`, 'text/csv;charset=utf-8');
+      toast.success(`CSV exportado (${filtered.length} lançamentos).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao exportar CSV.');
+    }
   };
 
   const handleExportIcs = async () => {
-    const trip = trips.find((t) => t.id === icsTripId);
+    const trip = trips.find((t) => t.id === effectiveIcsTripId);
     if (!trip) {
       toast.info('Selecione uma viagem para exportar o calendário .ics.');
       return;
     }
 
-    const [activities, legs, lodgings, cities] = await Promise.all([
-      db.activities.where('tripId').equals(trip.id).toArray(),
-      db.transportLegs.where('tripId').equals(trip.id).toArray(),
-      db.lodgings.where('tripId').equals(trip.id).toArray(),
-      db.cities.toArray(),
-    ]);
+    try {
+      const [activities, legs, lodgings, cities] = await Promise.all([
+        db.activities.where('tripId').equals(trip.id).toArray(),
+        db.transportLegs.where('tripId').equals(trip.id).toArray(),
+        db.lodgings.where('tripId').equals(trip.id).toArray(),
+        db.cities.toArray(),
+      ]);
 
-    const ics = buildTripIcs(trip, activities, legs, lodgings, cities);
-    const safeName = trip.nome
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gi, '-')
-      .replace(/^-|-$/g, '');
-    downloadTextFile(ics, `${safeName || 'viagem'}.ics`, 'text/calendar;charset=utf-8');
-    toast.success(`Calendário .ics de "${trip.nome}" exportado.`);
-  };
-
-  const handleWipeAll = async () => {
-    if (wipeConfirmText.trim().toUpperCase() !== 'APAGAR') return;
-    await clearAllUserData();
-    setWipeStepOpen(false);
-    setWipeConfirmText('');
-    toast.success('Todos os dados pessoais foram apagados deste navegador.');
+      const ics = buildTripIcs(trip, activities, legs, lodgings, cities);
+      const safeName = slugify(trip.nome, { lower: true, strict: true });
+      downloadTextFile(ics, `${safeName || 'viagem'}.ics`, 'text/calendar;charset=utf-8');
+      toast.success(`Calendário .ics de "${trip.nome}" exportado.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao exportar calendário .ics.');
+    }
   };
 
   const themes: { value: ThemePreference; label: string }[] = [
@@ -364,215 +193,9 @@ export function DataSettingsPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Coluna Esquerda: Backup JSON + Exportações */}
         <div className="lg:col-span-7 space-y-5">
-          <Card className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-serif text-lg font-semibold flex items-center gap-2">
-                <Database className="h-4.5 w-4.5 text-[var(--primary)]" aria-hidden="true" />
-                Backup completo (JSON)
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="reserved">Schema v{SCHEMA_VERSION}</Badge>
-                {settings?.backupProtegido && (
-                  <Badge variant="done">
-                    <Lock className="h-3 w-3" aria-hidden="true" />
-                    Último protegido
-                  </Badge>
-                )}
-              </div>
-            </div>
+          <ExportBackupCard settings={settings} />
 
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 text-xs text-[var(--text-secondary)] space-y-1">
-              <p>
-                <strong>Último backup:</strong>{' '}
-                {settings?.ultimoBackup
-                  ? formatDateTime(settings.ultimoBackup)
-                  : 'Nenhum backup exportado ainda'}
-              </p>
-              <p className="text-[var(--text-muted)]">
-                Para mover entre PC e celular, exporte o arquivo JSON em um aparelho e importe no
-                outro (esta versão não sincroniza automaticamente pela nuvem).
-              </p>
-            </div>
-
-            {/* Exportar */}
-            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">Exportar tudo</h3>
-
-              <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={protectWithPassword}
-                  onChange={(e) => setProtectWithPassword(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--primary)]"
-                />
-                Proteger com senha (criptografia AES-GCM + PBKDF2)
-              </label>
-
-              {protectWithPassword && (
-                <div className="space-y-2.5 rounded-xl border border-[var(--chip-alert-fg)]/25 bg-[var(--chip-alert-bg)]/35 p-3">
-                  <p className="text-[11px] text-[var(--text-primary)]">
-                    A senha <strong>nunca</strong> é armazenada. Se você esquecer a senha, o backup
-                    criptografado não poderá ser recuperado.
-                  </p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
-                      type="password"
-                      value={exportPassword}
-                      onChange={(e) => setExportPassword(e.target.value)}
-                      placeholder="Senha (mín. 4 caracteres)"
-                      aria-label="Senha do backup"
-                      className="rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-1.5 text-xs"
-                    />
-                    <input
-                      type="password"
-                      value={exportPasswordConfirm}
-                      onChange={(e) => setExportPasswordConfirm(e.target.value)}
-                      placeholder="Confirmar senha"
-                      aria-label="Confirmar senha do backup"
-                      className="rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-1.5 text-xs"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <Button onClick={() => void handleExportJson()} disabled={exporting}>
-                <Download className="h-4 w-4" aria-hidden="true" />
-                {exporting ? 'Gerando backup…' : 'Exportar backup JSON'}
-              </Button>
-            </div>
-
-            {/* Importar */}
-            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">Importar backup</h3>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-2 rounded-full border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer">
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{importFilename || 'Selecionar arquivo .json'}</span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={(e) => void handlePickBackupFile(e)}
-                    aria-label="Selecionar arquivo de backup JSON"
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-
-              {importError && (
-                <p role="alert" className="text-xs font-medium text-[var(--chip-alert-fg)]">
-                  {importError}
-                </p>
-              )}
-
-              {inspection?.status === 'needs_password' && (
-                <div className="space-y-2 rounded-xl border border-[var(--border-card)] bg-[var(--bg-subtle)] p-3.5">
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
-                    <Lock className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" />
-                    Este arquivo está criptografado. Informe a senha para visualizar o conteúdo:
-                  </p>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={importPassword}
-                      onChange={(e) => setImportPassword(e.target.value)}
-                      placeholder="Senha do backup"
-                      aria-label="Senha para descriptografar backup"
-                      className="flex-1 rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-1.5 text-xs"
-                    />
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void handleUnlockEncryptedBackup()}
-                    >
-                      Desbloquear backup
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {inspection?.status === 'ready' && (
-                <div className="space-y-3 rounded-xl border border-[var(--primary)]/35 bg-[var(--bg-subtle)] p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold text-[var(--text-primary)]">
-                      Pré-visualização do backup
-                    </h4>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="neutral">Esquema v{inspection.schemaVersion}</Badge>
-                      {inspection.migratedFromVersion !== undefined && (
-                        <Badge variant="planning">
-                          Migrado de v{inspection.migratedFromVersion}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                    <StatTile label="Viagens" value={inspection.counts.trips} />
-                    <StatTile label="Cidades" value={inspection.counts.cities} />
-                    <StatTile label="Lugares" value={inspection.counts.places} />
-                    <StatTile label="Atividades" value={inspection.counts.activities} />
-                    <StatTile label="Documentos" value={inspection.counts.travelDocs} />
-                    <StatTile label="Despesas" value={inspection.counts.expenses} />
-                    <StatTile label="Memórias" value={inspection.counts.memories} />
-                    <StatTile label="Desejos" value={inspection.counts.wishes} />
-                  </div>
-
-                  <div className="space-y-1.5 text-xs">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="backup-import-mode"
-                        checked={importMode === 'merge'}
-                        onChange={() => setImportMode('merge')}
-                        className="accent-[var(--primary)]"
-                      />
-                      <span>
-                        <strong>Mesclar</strong> — mantém seus dados atuais e adiciona/atualiza itens
-                        do arquivo
-                      </span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="backup-import-mode"
-                        checked={importMode === 'replace'}
-                        onChange={() => setImportMode('replace')}
-                        className="accent-[var(--primary)]"
-                      />
-                      <span>
-                        <strong>Substituir tudo</strong> — apaga os dados locais e restaura exatamente
-                        este backup
-                      </span>
-                    </label>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void handleConfirmImport()}
-                      disabled={importing}
-                    >
-                      {importing ? 'Importando…' : 'Confirmar importação'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setInspection(null);
-                        setImportRawText('');
-                        setImportFilename('');
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                      }}
-                    >
-                      Cancelar
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </Card>
+          <ImportBackupCard />
 
           {/* Exportações CSV e Calendário .ics */}
           <Card className="space-y-4">
@@ -606,7 +229,7 @@ export function DataSettingsPage() {
                 <SectionLabel>Calendário por viagem (.ics)</SectionLabel>
                 <select
                   aria-label="Selecionar viagem para exportar calendário"
-                  value={icsTripId}
+                  value={effectiveIcsTripId}
                   onChange={(e) => setIcsTripId(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-1.5 text-xs"
                 >
@@ -626,95 +249,9 @@ export function DataSettingsPage() {
           </Card>
         </div>
 
-        {/* Coluna Direita: Banco local, Aparência, Casa e Zona de Risco */}
+        {/* Coluna Direita: Banco local, Aparência, Casa e Roteiro inteligente */}
         <div className="lg:col-span-5 space-y-5">
-          <Card className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-lg font-semibold">Banco local (IndexedDB)</h2>
-              <span className="text-xs font-medium text-[var(--text-muted)]">
-                Tamanho est.: {formatBytes(estimatedSizeBytes)}
-              </span>
-            </div>
-
-            {counts && (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <StatTile label="Países/territ." value={counts.countries} />
-                <StatTile label="Subdivisões" value={counts.subdivisions} />
-                <StatTile label="Cidades" value={counts.cities} />
-                <StatTile label="Viagens" value={counts.trips} />
-                <StatTile label="Lugares/Pins" value={counts.places} />
-                <StatTile label="Atividades" value={counts.activities} />
-                <StatTile label="Documentos" value={counts.docs} />
-                <StatTile label="Despesas" value={counts.expenses} />
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
-              <div className="text-xs text-[var(--text-secondary)]">
-                <p className="font-medium">Armazenamento persistente</p>
-                <p className="text-[var(--text-muted)]">
-                  {persisted === true
-                    ? 'Ativo (protegido contra limpeza automática)'
-                    : persisted === false
-                      ? 'Padrão (recomendado ativar abaixo)'
-                      : 'Indisponível neste ambiente'}
-                </p>
-              </div>
-              <Button variant="secondary" size="sm" onClick={() => void handleRequestPersistence()}>
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Solicitar persistência
-              </Button>
-            </div>
-
-            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
-              {!wipeStepOpen && (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="danger" size="sm" onClick={() => setWipeStepOpen(true)}>
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    Apagar tudo
-                  </Button>
-                </div>
-              )}
-
-              {wipeStepOpen && (
-                <div className="space-y-2.5 rounded-xl border border-[var(--chip-alert-fg)]/40 bg-[var(--chip-alert-bg)]/45 p-3.5 text-xs">
-                  <p className="flex items-start gap-2 font-medium text-[var(--chip-alert-fg)]">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    Esta ação remove todas as viagens, lugares, documentos, despesas e memórias
-                    deste aparelho. Digite <strong>APAGAR</strong> para confirmar:
-                  </p>
-                  <input
-                    type="text"
-                    value={wipeConfirmText}
-                    onChange={(e) => setWipeConfirmText(e.target.value)}
-                    placeholder="Digite APAGAR"
-                    aria-label="Confirmação para apagar tudo"
-                    className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-1.5 text-xs"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      disabled={wipeConfirmText.trim().toUpperCase() !== 'APAGAR'}
-                      onClick={() => void handleWipeAll()}
-                    >
-                      Confirmar exclusão definitiva
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setWipeStepOpen(false);
-                        setWipeConfirmText('');
-                      }}
-                    >
-                      Cancelar
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </Card>
+          <DangerZoneCard counts={counts} />
 
           <Card className="space-y-3">
             <h2 className="font-serif text-lg font-semibold">Aparência</h2>
@@ -758,7 +295,7 @@ export function DataSettingsPage() {
                 <input
                   type="text"
                   value={casaNome}
-                  onChange={(e) => setCasaNome(e.target.value)}
+                  onChange={(e) => setCasaNomeDraft(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                 />
               </label>
@@ -769,7 +306,7 @@ export function DataSettingsPage() {
                   <input
                     type="text"
                     value={casaLat}
-                    onChange={(e) => setCasaLat(e.target.value)}
+                    onChange={(e) => setCasaLatDraft(e.target.value)}
                     className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                   />
                 </label>
@@ -778,7 +315,7 @@ export function DataSettingsPage() {
                   <input
                     type="text"
                     value={casaLon}
-                    onChange={(e) => setCasaLon(e.target.value)}
+                    onChange={(e) => setCasaLonDraft(e.target.value)}
                     className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                   />
                 </label>
@@ -812,7 +349,7 @@ export function DataSettingsPage() {
                     max={24}
                     step={0.5}
                     value={limiteDiaCargaH}
-                    onChange={(e) => setLimiteDiaCargaH(e.target.value)}
+                    onChange={(e) => setLimiteDiaCargaHDraft(e.target.value)}
                     className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                   />
                 </label>
@@ -824,7 +361,7 @@ export function DataSettingsPage() {
                     max={50}
                     step={0.5}
                     value={raioSugestaoKm}
-                    onChange={(e) => setRaioSugestaoKm(e.target.value)}
+                    onChange={(e) => setRaioSugestaoKmDraft(e.target.value)}
                     className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                   />
                 </label>
@@ -834,7 +371,7 @@ export function DataSettingsPage() {
                 <SectionLabel className="mb-1">Modo Em viagem</SectionLabel>
                 <select
                   value={modoEmViagem}
-                  onChange={(e) => setModoEmViagem(e.target.value)}
+                  onChange={(e) => setModoEmViagemDraft(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-3 py-2 text-sm"
                 >
                   <option value="auto">Automático (pela data da viagem)</option>
@@ -858,15 +395,6 @@ export function DataSettingsPage() {
           </Card>
         </div>
       </div>
-    </div>
-  );
-}
-
-function StatTile({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
-      <p className="font-serif text-lg font-semibold text-[var(--text-primary)]">{value}</p>
-      <p className="text-[11px] text-[var(--text-muted)]">{label}</p>
     </div>
   );
 }

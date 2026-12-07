@@ -12,12 +12,23 @@
       content="Atlas Pessoal — atlas mundial, explorador 3D e planejador completo de viagens local-first."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('atlas-theme') || 'auto';
+          var next =
+            pref === 'escuro'
+              ? 'dark'
+              : pref === 'claro'
+                ? 'light'
+                : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                  ? 'dark'
+                  : 'light';
+          document.documentElement.setAttribute('data-theme', next);
+        } catch (e) {}
+      })();
+    </script>
     <title>Atlas Pessoal</title>
   </head>
   <body>

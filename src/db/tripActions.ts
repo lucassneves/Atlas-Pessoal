@@ -177,6 +177,9 @@ export async function deleteTrip(id: string, database: AtlasPessoalDB = db): Pro
       database.routeLines,
     ],
     async () => {
+      const tripActivities = await database.activities.where('tripId').equals(id).toArray();
+      const activityIds = new Set(tripActivities.map((a) => a.id));
+
       await database.tripDestinations.where('tripId').equals(id).delete();
       await database.activities.where('tripId').equals(id).delete();
       await database.transportLegs.where('tripId').equals(id).delete();
@@ -186,8 +189,39 @@ export async function deleteTrip(id: string, database: AtlasPessoalDB = db): Pro
       await database.budgetLines.where('tripId').equals(id).delete();
       await database.tasks.where('tripId').equals(id).delete();
 
-      await database.places.where('tripId').equals(id).modify({ tripId: undefined });
-      await database.expenses.where('tripId').equals(id).modify({ tripId: undefined });
+      await database.places
+        .filter((p) => p.tripId === id || (Boolean(p.activityId) && activityIds.has(p.activityId!)))
+        .modify((place) => {
+          if (place.tripId === id) {
+            place.tripId = undefined;
+          }
+          if (place.activityId && activityIds.has(place.activityId)) {
+            place.activityId = undefined;
+          }
+        });
+
+      const affectedExpenses = await database.expenses
+        .filter(
+          (e) =>
+            e.tripId === id ||
+            (Boolean(e.origemActivityId) && activityIds.has(e.origemActivityId!)),
+        )
+        .toArray();
+      const draftIds = affectedExpenses.filter((e) => e.status === 'previsto').map((e) => e.id);
+      if (draftIds.length > 0) {
+        await database.expenses.bulkDelete(draftIds);
+      }
+      const realExpenses = affectedExpenses.filter((e) => e.status !== 'previsto');
+      for (const exp of realExpenses) {
+        await database.expenses.update(exp.id, {
+          tripId: exp.tripId === id ? undefined : exp.tripId,
+          origemActivityId:
+            exp.origemActivityId && activityIds.has(exp.origemActivityId)
+              ? undefined
+              : exp.origemActivityId,
+        });
+      }
+
       await database.travelDocs.where('tripId').equals(id).modify({ tripId: undefined });
       await database.memories.where('tripId').equals(id).modify({ tripId: undefined });
       await database.routeLines.where('tripId').equals(id).modify({ tripId: undefined });
@@ -347,6 +381,7 @@ export async function reorderTripDestination(
 
     const reordered = [...ordered];
     const [moved] = reordered.splice(index, 1);
+    if (!moved) return;
     reordered.splice(targetIndex, 0, moved);
 
     const now = new Date().toISOString();

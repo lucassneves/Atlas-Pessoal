@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { createTrip, updateTrip } from '@/db/tripActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { Trip, TripStatus } from '@/types/models';
 import { cn } from '@/utils/cn';
@@ -209,31 +210,8 @@ export function TripFormModal({ open, trip, onClose, onSaved }: TripFormModalPro
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-trip-form-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2
-            id="modal-trip-form-title"
-            className="font-serif text-xl font-semibold text-[var(--text-primary)]"
-          >
-            {isEditing ? 'Editar viagem' : 'Nova viagem'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <Modal open={open} onClose={onClose} title={isEditing ? 'Editar viagem' : 'Nova viagem'} size="xl">
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
             <label className="block">
               <SectionLabel className="mb-1">Nome da viagem *</SectionLabel>
@@ -498,7 +476,6 @@ export function TripFormModal({ open, trip, onClose, onSaved }: TripFormModalPro
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

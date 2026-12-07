@@ -7,10 +7,8 @@ import {
 import { db, SCHEMA_VERSION, type AtlasPessoalDB } from '@/db/database';
 import type { Country, Settings, Subdivision } from '@/types/models';
 
-export async function seedDatabase(database: AtlasPessoalDB = db): Promise<void> {
-  const now = new Date().toISOString();
-
-  const countries: Country[] = buildCountriesCatalog().map((entry) => ({
+export function buildInitialCountries(now = new Date().toISOString()): Country[] {
+  return buildCountriesCatalog().map((entry) => ({
     iso2: entry.iso2,
     nome: entry.nome,
     regiao: entry.regiao,
@@ -20,15 +18,19 @@ export async function seedDatabase(database: AtlasPessoalDB = db): Promise<void>
     createdAt: now,
     updatedAt: now,
   }));
+}
 
-  const subdivisions: Subdivision[] = [...BRAZIL_STATES, ...UK_NATIONS].map((s) => ({
+export function buildInitialSubdivisions(now = new Date().toISOString()): Subdivision[] {
+  return [...BRAZIL_STATES, ...UK_NATIONS].map((s) => ({
     ...s,
     status: 'nao_visitado',
     createdAt: now,
     updatedAt: now,
   }));
+}
 
-  const settings: Settings = {
+export function buildDefaultSettings(now = new Date().toISOString()): Settings {
+  return {
     id: 'singleton',
     casa: { ...DEFAULT_HOME },
     moedaBase: 'BRL',
@@ -41,6 +43,13 @@ export async function seedDatabase(database: AtlasPessoalDB = db): Promise<void>
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export async function seedDatabase(database: AtlasPessoalDB = db): Promise<void> {
+  const now = new Date().toISOString();
+  const countries = buildInitialCountries(now);
+  const subdivisions = buildInitialSubdivisions(now);
+  const settings = buildDefaultSettings(now);
 
   await database.transaction(
     'rw',

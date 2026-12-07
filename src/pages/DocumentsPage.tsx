@@ -29,6 +29,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import type { TravelDoc, TravelDocStatus, Trip } from '@/types/models';
 import { cn } from '@/utils/cn';
 import { formatMoney, formatShortDate } from '@/utils/format';
@@ -134,17 +135,13 @@ export function DocumentsPage() {
     toast.success(`"${doc.descricao}" marcado como Obtido.`);
   };
 
+  const runUndoableDelete = useUndoableDelete();
+
   const handleDelete = async (doc: TravelDoc) => {
-    const snapshot = await deleteTravelDoc(doc.id);
-    if (!snapshot) return;
-    toast(`Documento "${doc.descricao}" excluído.`, {
-      duration: 8000,
-      action: {
-        label: 'Desfazer',
-        onClick: () => {
-          void restoreTravelDoc(snapshot);
-        },
-      },
+    await runUndoableDelete({
+      remove: () => deleteTravelDoc(doc.id),
+      restore: restoreTravelDoc,
+      deletedMessage: `Documento "${doc.descricao}" excluído.`,
     });
   };
 

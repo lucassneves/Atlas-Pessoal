@@ -149,4 +149,112 @@ describe('tripActions (CRUD, destinos sem duplicação e regra de status)', () =
     await restoreTripDestination(removed!, testDb);
     expect(await testDb.tripDestinations.where('tripId').equals(trip.id).count()).toBe(2);
   });
+
+  it('ao excluir viagem, limpa places.tripId/activityId, apaga previstos e desvincula gastos reais', async () => {
+    const testDb = await makeSeededDb();
+
+    const trip = await createTrip(
+      {
+        nome: 'Cascata Delete Teste',
+        status: 'planejamento',
+        inicio: '2027-04-01',
+        fim: '2027-04-05',
+        interesses: [],
+        caminhada: 'leve',
+        participantes: ['Eu'],
+      },
+      testDb,
+    );
+
+    const placeId = 'place-cascade-1';
+    const actId = 'act-cascade-1';
+    await testDb.places.put({
+      id: placeId,
+      nome: 'Mirante Teste',
+      lat: -0.2,
+      lon: -78.5,
+      countryIso2: 'EC',
+      cityId: 'city-quito',
+      tripId: trip.id,
+      activityId: actId,
+      categoria: 'atracao',
+      situacao: 'quero_conhecer',
+      prioridade: 'alta',
+      diasFecha: [],
+      links: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    await testDb.activities.put({
+      id: actId,
+      tripId: trip.id,
+      placeId,
+      titulo: 'Visita ao Mirante',
+      categoria: 'atracao',
+      prioridade: 'alta',
+      situacao: 'planejada',
+      data: '2027-04-02',
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    await testDb.expenses.bulkPut([
+      {
+        id: 'exp-prev-trip',
+        tripId: trip.id,
+        status: 'previsto',
+        categoria: 'passeios',
+        descricao: 'Ingresso previsto',
+        valorOriginal: { valor: 100, moeda: 'BRL' },
+        valorBRL: 100,
+        data: '2027-04-02',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'exp-prev-act',
+        origemActivityId: actId,
+        status: 'previsto',
+        categoria: 'passeios',
+        descricao: 'Ingresso atividade previsto',
+        valorOriginal: { valor: 50, moeda: 'BRL' },
+        valorBRL: 50,
+        data: '2027-04-02',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'exp-real-keep',
+        tripId: trip.id,
+        origemActivityId: actId,
+        status: 'pago',
+        categoria: 'alimentacao',
+        descricao: 'Jantar já pago',
+        valorOriginal: { valor: 80, moeda: 'BRL' },
+        valorBRL: 80,
+        data: '2027-04-02',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ]);
+
+    await deleteTrip(trip.id, testDb);
+
+    expect(await testDb.trips.get(trip.id)).toBeUndefined();
+    expect(await testDb.activities.get(actId)).toBeUndefined();
+
+    const preservedPlace = await testDb.places.get(placeId);
+    expect(preservedPlace).toBeDefined();
+    expect(preservedPlace?.tripId).toBeUndefined();
+    expect(preservedPlace?.activityId).toBeUndefined();
+
+    expect(await testDb.expenses.get('exp-prev-trip')).toBeUndefined();
+    expect(await testDb.expenses.get('exp-prev-act')).toBeUndefined();
+
+    const keptReal = await testDb.expenses.get('exp-real-keep');
+    expect(keptReal).toBeDefined();
+    expect(keptReal?.tripId).toBeUndefined();
+    expect(keptReal?.origemActivityId).toBeUndefined();
+  });
 });

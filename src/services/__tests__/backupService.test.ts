@@ -8,6 +8,9 @@ import {
   importBackupData,
   inspectBackupJson,
   isBackupReminderDue,
+  markBackupCompleted,
+  MIN_PBKDF2_ITERATIONS,
+  type EncryptedBackupEnvelope,
 } from '@/services/backupService';
 
 const dbs: AtlasPessoalDB[] = [];
@@ -133,8 +136,8 @@ describe('backupService (JSON, AES-GCM, Mesclar/Substituir e Migração)', () =>
     if (res.status === 'ready') {
       expect(res.migratedFromVersion).toBe(0);
       expect(res.schemaVersion).toBe(SCHEMA_VERSION);
-      expect(res.data.trips[0].participantes).toEqual(['Eu']);
-      expect(res.data.places[0].diasFecha).toEqual([]);
+      expect(res.data.trips[0]?.participantes).toEqual(['Eu']);
+      expect(res.data.places[0]?.diasFecha).toEqual([]);
       expect(res.data.memories).toEqual([]);
     }
 
@@ -161,5 +164,89 @@ describe('backupService (JSON, AES-GCM, Mesclar/Substituir e Migração)', () =>
       due: false,
       daysSince: 14,
     });
+  });
+
+  it('rejeita ciphertext, IV ou salt adulterados e limites inválidos de PBKDF2', async () => {
+    const testDb = await makeSeededDb();
+    const exported = await exportDatabaseToBackupJson({
+      password: '  senha com espacos  ',
+      iterations: MIN_PBKDF2_ITERATIONS,
+      database: testDb,
+    });
+
+    // Preserva espaços na senha sem .trim()
+    await expect(inspectBackupJson(exported.json, 'senha com espacos')).rejects.toThrow(
+      /Senha incorreta/i,
+    );
+    const unlocked = await inspectBackupJson(exported.json, '  senha com espacos  ');
+    expect(unlocked.status).toBe('ready');
+
+    const envelope = JSON.parse(exported.json) as EncryptedBackupEnvelope;
+
+    const flipChar = (b64: string) => {
+      const idx = 4;
+      const alt = b64[idx] === 'A' ? 'B' : 'A';
+      return b64.slice(0, idx) + alt + b64.slice(idx + 1);
+    };
+
+    await expect(
+      inspectBackupJson(
+        JSON.stringify({ ...envelope, ciphertext: flipChar(envelope.ciphertext) }),
+        '  senha com espacos  ',
+      ),
+    ).rejects.toThrow(/Senha incorreta ou falha ao descriptografar/i);
+
+    await expect(
+      inspectBackupJson(
+        JSON.stringify({ ...envelope, iv: flipChar(envelope.iv) }),
+        '  senha com espacos  ',
+      ),
+    ).rejects.toThrow(/Senha incorreta ou falha ao descriptografar/i);
+
+    await expect(
+      inspectBackupJson(
+        JSON.stringify({ ...envelope, salt: flipChar(envelope.salt) }),
+        '  senha com espacos  ',
+      ),
+    ).rejects.toThrow(/Senha incorreta ou falha ao descriptografar/i);
+
+    await expect(
+      inspectBackupJson(JSON.stringify({ ...envelope, iterations: 1_000_000_000 }), '  senha com espacos  '),
+    ).rejects.toThrow(/iterations.*inválidos ou fora do limite/i);
+
+    await expect(
+      inspectBackupJson(JSON.stringify({ ...envelope, iterations: 100 }), '  senha com espacos  '),
+    ).rejects.toThrow(/iterations.*inválidos ou fora do limite/i);
+  });
+
+  it('rejeita payload vazio, versão futura e registros malformados pelo Zod; markBackupCompleted atualiza settings', async () => {
+    const testDb = await makeSeededDb();
+
+    await expect(inspectBackupJson('{}')).rejects.toThrow(/não reconhecido/i);
+    await expect(inspectBackupJson(JSON.stringify({ schemaVersion: 99, data: {} }))).rejects.toThrow(
+      /mais recente/i,
+    );
+    await expect(
+      inspectBackupJson(
+        JSON.stringify({
+          schemaVersion: SCHEMA_VERSION,
+          data: { trips: [{ id: 123 }] },
+        }),
+      ),
+    ).rejects.toThrow(/Backup inválido na tabela "trips"/i);
+
+    const before = await testDb.settings.get('singleton');
+    const exported = await exportDatabaseToBackupJson({
+      password: 'MinhaSenhaDeTeste123',
+      iterations: MIN_PBKDF2_ITERATIONS,
+      database: testDb,
+    });
+    const afterExportOnly = await testDb.settings.get('singleton');
+    expect(afterExportOnly?.ultimoBackup).toBe(before?.ultimoBackup);
+
+    await markBackupCompleted(exported.exportedAt, exported.encrypted, testDb);
+    const afterConfirm = await testDb.settings.get('singleton');
+    expect(afterConfirm?.ultimoBackup).toBe(exported.exportedAt);
+    expect(afterConfirm?.backupProtegido).toBe(true);
   });
 });

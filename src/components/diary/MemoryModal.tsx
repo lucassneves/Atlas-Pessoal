@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Star, X } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { toast } from 'sonner';
 import { MEMORY_CATEGORIES, saveMemory } from '@/db/diaryActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { Memory, Place, Trip } from '@/types/models';
 import { cn } from '@/utils/cn';
+import { formatZodError } from '@/utils/zodError';
 
 interface MemoryModalProps {
   open: boolean;
@@ -98,44 +100,15 @@ export function MemoryModal({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      let friendly = err instanceof Error ? err.message : 'Erro ao salvar memória.';
-      try {
-        const parsed = JSON.parse(friendly) as Array<{ message?: string }>;
-        if (Array.isArray(parsed) && parsed[0]?.message) {
-          friendly = parsed[0].message;
-        }
-      } catch {
-        // Mensagem já legível
-      }
-      toast.error(friendly);
+      toast.error(formatZodError(err, 'Erro ao salvar memória.'));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-memory-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="modal-memory-title" className="font-serif text-xl font-semibold">
-            {memory ? 'Editar memória' : 'Nova memória'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <Modal open={open} onClose={onClose} title={memory ? 'Editar memória' : 'Nova memória'} size="xl">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block sm:col-span-2">
               <SectionLabel className="mb-1">Título *</SectionLabel>
@@ -279,7 +252,6 @@ export function MemoryModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

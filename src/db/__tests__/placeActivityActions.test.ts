@@ -58,9 +58,9 @@ describe('placeActivityActions (Pin ↔ Roteiro ↔ Despesa)', () => {
 
     const expenses = await testDb.expenses.where('origemPlaceId').equals(saved.id).toArray();
     expect(expenses).toHaveLength(1);
-    expect(expenses[0].status).toBe('previsto');
+    expect(expenses[0]?.status).toBe('previsto');
     // Seed USD rate = 5.6164 -> 10 * 5.6164 = 56.16
-    expect(expenses[0].valorBRL).toBeCloseTo(56.16, 1);
+    expect(expenses[0]?.valorBRL).toBeCloseTo(56.16, 1);
 
     // Editar pin sincroniza despesa prevista e atividade
     await savePlace(
@@ -88,7 +88,7 @@ describe('placeActivityActions (Pin ↔ Roteiro ↔ Despesa)', () => {
     expect(updatedAct?.data).toBe('2026-10-08');
 
     const updatedExp = await testDb.expenses.where('origemPlaceId').equals(saved.id).toArray();
-    expect(updatedExp[0].valorBRL).toBeCloseTo(112.33, 1);
+    expect(updatedExp[0]?.valorBRL).toBeCloseTo(112.33, 1);
   });
 
   it('reaproveita atividade não realizada de viagem anterior com origemSugestaoId', async () => {
@@ -171,5 +171,55 @@ describe('placeActivityActions (Pin ↔ Roteiro ↔ Despesa)', () => {
     expect(reloaded?.pinColor).toBe('#0E86A8');
     expect(reloaded?.pinIcon).toBe('star');
     expect(reloaded?.grupo).toBe('Gastronomia');
+  });
+
+  it('ao excluir lugar, desvincula gastos reais (origemPlaceId) sem apagar e restaura vínculo no Desfazer', async () => {
+    const testDb = await makeSeededDb();
+
+    const saved = await savePlace(
+      {
+        nome: 'Restaurante Histórico',
+        lat: -0.21,
+        lon: -78.5,
+        countryIso2: 'EC',
+        cityId: 'city-quito',
+        categoria: 'restaurante',
+        situacao: 'visitado',
+        prioridade: 'alta',
+        tripId: 'trip-equador-colombia',
+        itineraryDate: '2026-10-08',
+        diasFecha: [],
+        links: [],
+      },
+      testDb,
+    );
+
+    const realExpId = 'exp-real-place';
+    await testDb.expenses.put({
+      id: realExpId,
+      tripId: 'trip-equador-colombia',
+      origemPlaceId: saved.id,
+      status: 'pago',
+      categoria: 'alimentacao',
+      descricao: 'Jantar no Restaurante Histórico',
+      valorOriginal: { valor: 95, moeda: 'BRL' },
+      valorBRL: 95,
+      data: '2026-10-08',
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    const snapshot = await deletePlace(saved.id, testDb);
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.unlinkedRealExpenseIds).toContain(realExpId);
+    expect(await testDb.places.get(saved.id)).toBeUndefined();
+
+    const unlinkedReal = await testDb.expenses.get(realExpId);
+    expect(unlinkedReal).toBeDefined();
+    expect(unlinkedReal?.origemPlaceId).toBeUndefined();
+
+    await restorePlace(snapshot!, testDb);
+    expect(await testDb.places.get(saved.id)).toBeDefined();
+    expect((await testDb.expenses.get(realExpId))?.origemPlaceId).toBe(saved.id);
   });
 });

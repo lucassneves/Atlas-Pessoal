@@ -54,6 +54,9 @@ export function evaluateOperatingHours(
   }
 
   const diaKey = LUXON_WEEKDAY_TO_DIA[dt.weekday];
+  if (!diaKey) {
+    return { status: 'unknown', label: '' };
+  }
   const dayLabel = DIA_SEMANA_LONG[diaKey];
 
   if (diasFecha.includes(diaKey)) {

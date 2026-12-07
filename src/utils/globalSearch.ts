@@ -1,3 +1,4 @@
+import Fuse from 'fuse.js';
 import type {
   City,
   Country,
@@ -8,6 +9,7 @@ import type {
   Trip,
   Wish,
 } from '@/types/models';
+import { formatPeriodWithoutDuration, formatShortDate } from '@/utils/format';
 
 export interface GlobalSearchItem {
   id: string;
@@ -31,14 +33,68 @@ export function normalizeSearchText(str: string): string {
     .trim();
 }
 
-function includesNormalized(normQuery: string, ...fields: Array<string | undefined>): boolean {
-  if (!normQuery) return false;
-  for (const field of fields) {
-    if (field && normalizeSearchText(field).includes(normQuery)) {
-      return true;
+interface SearchDoc {
+  item: GlobalSearchItem;
+  primary: string;
+  secondary: string;
+}
+
+function searchBucket(entries: SearchDoc[], tokens: string[], limit = 5): GlobalSearchItem[] {
+  if (entries.length === 0 || tokens.length === 0) return [];
+
+  const fuse = new Fuse(entries, {
+    keys: [
+      { name: 'primary', weight: 2 },
+      { name: 'secondary', weight: 1 },
+    ],
+    threshold: 0.35,
+    ignoreLocation: true,
+    minMatchCharLength: 1,
+    includeScore: true,
+  });
+
+  if (tokens.length === 1) {
+    const token = tokens[0]!;
+    return fuse
+      .search(token)
+      .slice(0, limit)
+      .map((r) => r.item.item);
+  }
+
+  // Busca multi-termo: exige que cada token case (por fuzzy ou substring) em primary/secondary
+  const scoreById = new Map<string, { item: GlobalSearchItem; score: number; hits: number }>();
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    const hits = fuse.search(token);
+    for (const hit of hits) {
+      const id = hit.item.item.id;
+      const existing = scoreById.get(id);
+      if (i === 0) {
+        scoreById.set(id, {
+          item: hit.item.item,
+          score: hit.score ?? 0,
+          hits: 1,
+        });
+      } else if (existing && existing.hits === i) {
+        existing.score += hit.score ?? 0;
+        existing.hits += 1;
+      }
     }
   }
-  return false;
+
+  return Array.from(scoreById.values())
+    .filter((entry) => entry.hits === tokens.length)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+function joinNormalized(...parts: Array<string | undefined>): string {
+  return parts
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .map(normalizeSearchText)
+    .join(' ');
 }
 
 export function searchAtlasRecords(
@@ -56,6 +112,8 @@ export function searchAtlasRecords(
 ): GlobalSearchGroup[] {
   const norm = normalizeSearchText(query);
   if (!norm) return [];
+  const tokens = norm.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
 
   const tripById = new Map<string, Trip>();
   for (const t of records.trips) tripById.set(t.id, t);
@@ -66,142 +124,157 @@ export function searchAtlasRecords(
   const countryByIso2 = new Map<string, Country>();
   for (const c of records.countries) countryByIso2.set(c.iso2, c);
 
+  const buckets: Array<{ key: string; label: string; docs: SearchDoc[] }> = [
+    {
+      key: 'trips',
+      label: 'Viagens',
+      docs: records.trips.map((t) => ({
+        item: {
+          id: `trip-${t.id}`,
+          title: t.nome,
+          subtitle: formatPeriodWithoutDuration(t.inicio, t.fim, t.dataEmAberto),
+          to: `/viagens/${t.id}/resumo`,
+          badge: 'Viagem',
+        },
+        primary: normalizeSearchText(t.nome),
+        secondary: joinNormalized(t.objetivos, t.notas, ...(t.interesses ?? [])),
+      })),
+    },
+    {
+      key: 'countries',
+      label: 'Países',
+      docs: records.countries.map((c) => ({
+        item: {
+          id: `country-${c.iso2}`,
+          title: c.nome,
+          subtitle: `${c.continente} · ${c.iso2}`,
+          to: `/atlas?pais=${c.iso2}`,
+          badge: 'País',
+        },
+        primary: normalizeSearchText(c.nome),
+        secondary: joinNormalized(c.iso2, c.regiao, c.continente, c.visaBR?.observacoes),
+      })),
+    },
+    {
+      key: 'places',
+      label: 'Lugares / Pins',
+      docs: records.places
+        .filter((p) => !p.isCasa)
+        .map((p) => {
+          const cityName = p.cityId ? cityById.get(p.cityId)?.nome : undefined;
+          const countryName = countryByIso2.get(p.countryIso2)?.nome;
+          return {
+            item: {
+              id: `place-${p.id}`,
+              title: p.nome,
+              subtitle:
+                [cityName, countryName, p.grupo].filter(Boolean).join(' · ') || 'Lugar no mapa',
+              to: `/explorar?placeId=${p.id}`,
+              badge: 'Lugar',
+            },
+            primary: normalizeSearchText(p.nome),
+            secondary: joinNormalized(p.grupo, p.observacoes, cityName, countryName),
+          };
+        }),
+    },
+    {
+      key: 'cities',
+      label: 'Cidades',
+      docs: records.cities.map((c) => {
+        const countryName = countryByIso2.get(c.countryIso2)?.nome;
+        return {
+          item: {
+            id: `city-${c.id}`,
+            title: c.nome,
+            subtitle: `${c.tipo} · ${countryName ?? c.countryIso2}`,
+            to: `/atlas?pais=${c.countryIso2}`,
+            badge: 'Cidade',
+          },
+          primary: normalizeSearchText(c.nome),
+          secondary: joinNormalized(c.tipo, countryName, c.countryIso2),
+        };
+      }),
+    },
+    {
+      key: 'docs',
+      label: 'Documentos e vistos',
+      docs: records.docs.map((d) => ({
+        item: {
+          id: `doc-${d.id}`,
+          title: d.descricao,
+          subtitle: d.tripId
+            ? tripById.get(d.tripId)?.nome ?? 'Documento da viagem'
+            : 'Documento pessoal',
+          to: d.tripId ? `/viagens/${d.tripId}/documentos` : '/documentos',
+          badge: 'Documento',
+        },
+        primary: normalizeSearchText(d.descricao),
+        secondary: joinNormalized(d.tipo, d.ondeGuardado, d.paisEmissor),
+      })),
+    },
+    {
+      key: 'tasks',
+      label: 'Checklist e tarefas',
+      docs: records.tasks.map((t) => {
+        const tripName = t.tripId ? tripById.get(t.tripId)?.nome : undefined;
+        return {
+          item: {
+            id: `task-${t.id}`,
+            title: t.titulo,
+            subtitle: t.tripId ? tripName ?? 'Tarefa' : 'Tarefa geral',
+            to: t.tripId ? `/viagens/${t.tripId}/checklist` : '/checklist',
+            badge: t.feita ? 'Feita' : 'Pendente',
+          },
+          primary: normalizeSearchText(t.titulo),
+          secondary: joinNormalized(tripName),
+        };
+      }),
+    },
+    {
+      key: 'memories',
+      label: 'Diário de viagem',
+      docs: records.memories.map((m) => {
+        const tripName = m.tripId ? tripById.get(m.tripId)?.nome : undefined;
+        const subtitle = [formatShortDate(m.data), tripName].filter(Boolean).join(' · ');
+        return {
+          item: {
+            id: `mem-${m.id}`,
+            title: m.titulo,
+            subtitle: subtitle || 'Diário de viagem',
+            to: m.tripId ? `/viagens/${m.tripId}/diario` : '/diario',
+            badge: 'Memória',
+          },
+          primary: normalizeSearchText(m.titulo),
+          secondary: joinNormalized(m.texto, m.categoria, ...(m.tags ?? []), tripName),
+        };
+      }),
+    },
+    {
+      key: 'wishes',
+      label: 'Lista de desejos',
+      docs: records.wishes.map((w) => {
+        const countryName = w.countryIso2 ? countryByIso2.get(w.countryIso2)?.nome : undefined;
+        return {
+          item: {
+            id: `wish-${w.id}`,
+            title: w.titulo,
+            subtitle: w.epoca || 'Lista de desejos',
+            to: '/desejos',
+            badge: 'Desejo',
+          },
+          primary: normalizeSearchText(w.titulo),
+          secondary: joinNormalized(w.motivo, w.epoca, countryName),
+        };
+      }),
+    },
+  ];
+
   const groups: GlobalSearchGroup[] = [];
-
-  const tripMatches = records.trips
-    .filter((t) => includesNormalized(norm, t.nome, t.objetivos, t.notas, ...t.interesses))
-    .slice(0, 5)
-    .map<GlobalSearchItem>((t) => ({
-      id: `trip-${t.id}`,
-      title: t.nome,
-      subtitle: t.dataEmAberto || (t.inicio ? `${t.inicio}${t.fim ? ` → ${t.fim}` : ''}` : 'Sem data'),
-      to: `/viagens/${t.id}/resumo`,
-      badge: 'Viagem',
-    }));
-  if (tripMatches.length > 0) {
-    groups.push({ key: 'trips', label: 'Viagens', items: tripMatches });
+  for (const bucket of buckets) {
+    const items = searchBucket(bucket.docs, tokens, 5);
+    if (items.length > 0) {
+      groups.push({ key: bucket.key, label: bucket.label, items });
+    }
   }
-
-  const countryMatches = records.countries
-    .filter((c) =>
-      includesNormalized(norm, c.nome, c.iso2, c.regiao, c.continente, c.visaBR?.observacoes),
-    )
-    .slice(0, 5)
-    .map<GlobalSearchItem>((c) => ({
-      id: `country-${c.iso2}`,
-      title: c.nome,
-      subtitle: `${c.continente} · ${c.iso2}`,
-      to: `/atlas?pais=${c.iso2}`,
-      badge: 'País',
-    }));
-  if (countryMatches.length > 0) {
-    groups.push({ key: 'countries', label: 'Países', items: countryMatches });
-  }
-
-  const placeMatches = records.places
-    .filter((p) => {
-      if (p.isCasa) return false;
-      const cityName = p.cityId ? cityById.get(p.cityId)?.nome : undefined;
-      const countryName = countryByIso2.get(p.countryIso2)?.nome;
-      return includesNormalized(norm, p.nome, p.grupo, p.observacoes, cityName, countryName);
-    })
-    .slice(0, 5)
-    .map<GlobalSearchItem>((p) => {
-      const cityName = p.cityId ? cityById.get(p.cityId)?.nome : undefined;
-      const countryName = countryByIso2.get(p.countryIso2)?.nome;
-      return {
-        id: `place-${p.id}`,
-        title: p.nome,
-        subtitle: [cityName, countryName, p.grupo].filter(Boolean).join(' · ') || 'Lugar no mapa',
-        to: `/explorar?placeId=${p.id}`,
-        badge: 'Lugar',
-      };
-    });
-  if (placeMatches.length > 0) {
-    groups.push({ key: 'places', label: 'Lugares / Pins', items: placeMatches });
-  }
-
-  const cityMatches = records.cities
-    .filter((c) => includesNormalized(norm, c.nome, c.tipo, countryByIso2.get(c.countryIso2)?.nome))
-    .slice(0, 5)
-    .map<GlobalSearchItem>((c) => ({
-      id: `city-${c.id}`,
-      title: c.nome,
-      subtitle: `${c.tipo} · ${countryByIso2.get(c.countryIso2)?.nome ?? c.countryIso2}`,
-      to: `/atlas?pais=${c.countryIso2}`,
-      badge: 'Cidade',
-    }));
-  if (cityMatches.length > 0) {
-    groups.push({ key: 'cities', label: 'Cidades', items: cityMatches });
-  }
-
-  const docMatches = records.docs
-    .filter((d) =>
-      includesNormalized(norm, d.descricao, d.tipo, d.ondeGuardado, d.paisEmissor),
-    )
-    .slice(0, 5)
-    .map<GlobalSearchItem>((d) => ({
-      id: `doc-${d.id}`,
-      title: d.descricao,
-      subtitle: d.tripId
-        ? tripById.get(d.tripId)?.nome ?? 'Documento da viagem'
-        : 'Documento pessoal',
-      to: d.tripId ? `/viagens/${d.tripId}/documentos` : '/documentos',
-      badge: 'Documento',
-    }));
-  if (docMatches.length > 0) {
-    groups.push({ key: 'docs', label: 'Documentos e vistos', items: docMatches });
-  }
-
-  const taskMatches = records.tasks
-    .filter((t) => includesNormalized(norm, t.titulo, t.tripId ? tripById.get(t.tripId)?.nome : ''))
-    .slice(0, 5)
-    .map<GlobalSearchItem>((t) => ({
-      id: `task-${t.id}`,
-      title: t.titulo,
-      subtitle: t.tripId ? tripById.get(t.tripId)?.nome ?? 'Tarefa' : 'Tarefa geral',
-      to: t.tripId ? `/viagens/${t.tripId}/checklist` : '/checklist',
-      badge: t.feita ? 'Feita' : 'Pendente',
-    }));
-  if (taskMatches.length > 0) {
-    groups.push({ key: 'tasks', label: 'Checklist e tarefas', items: taskMatches });
-  }
-
-  const memoryMatches = records.memories
-    .filter((m) => includesNormalized(norm, m.titulo, m.texto, m.categoria, ...m.tags))
-    .slice(0, 5)
-    .map<GlobalSearchItem>((m) => ({
-      id: `mem-${m.id}`,
-      title: m.titulo,
-      subtitle: `${m.data}${m.tripId ? ` · ${tripById.get(m.tripId)?.nome ?? ''}` : ''}`,
-      to: m.tripId ? `/viagens/${m.tripId}/diario` : '/diario',
-      badge: 'Memória',
-    }));
-  if (memoryMatches.length > 0) {
-    groups.push({ key: 'memories', label: 'Diário de viagem', items: memoryMatches });
-  }
-
-  const wishMatches = records.wishes
-    .filter((w) =>
-      includesNormalized(
-        norm,
-        w.titulo,
-        w.motivo,
-        w.epoca,
-        w.countryIso2 ? countryByIso2.get(w.countryIso2)?.nome : undefined,
-      ),
-    )
-    .slice(0, 5)
-    .map<GlobalSearchItem>((w) => ({
-      id: `wish-${w.id}`,
-      title: w.titulo,
-      subtitle: w.epoca || 'Lista de desejos',
-      to: '/desejos',
-      badge: 'Desejo',
-    }));
-  if (wishMatches.length > 0) {
-    groups.push({ key: 'wishes', label: 'Lista de desejos', items: wishMatches });
-  }
-
   return groups;
 }

@@ -170,4 +170,47 @@ describe('travelStats, globalSearch e onTripMode', () => {
     );
     expect(nextAct?.id).toBe('a2');
   });
+
+  it('une intervalos sobrepostos sem contar dias em dobro e limita viagem em andamento a todayISO', () => {
+    const trip1: Trip = {
+      id: 't-1',
+      nome: 'Viagem Concluída',
+      status: 'concluida',
+      inicio: '2026-01-01',
+      fim: '2026-01-10', // 10 dias
+      interesses: [],
+      caminhada: 'leve',
+      participantes: ['Eu'],
+      createdAt: '',
+      updatedAt: '',
+    };
+    const trip2Overlap: Trip = {
+      ...trip1,
+      id: 't-2',
+      nome: 'Subviagem Sobreposta',
+      inicio: '2026-01-05',
+      fim: '2026-01-12', // união [01..12] = 12 dias (não 10 + 8 = 18)
+    };
+    const tripOngoing: Trip = {
+      ...trip1,
+      id: 't-3',
+      nome: 'Viagem Em Curso',
+      status: 'andamento',
+      inicio: '2026-03-01',
+      fim: '2026-03-20',
+    };
+
+    const stats = computeTravelStats({
+      countries: [],
+      subdivisions: [],
+      cities: [],
+      trips: [trip1, trip2Overlap, tripOngoing],
+      destinations: [],
+      places: [],
+      homeCoords: { lat: 0, lon: 0 },
+      todayISO: '2026-03-04', // t-3 limitada a 2026-03-01..2026-03-04 (4 dias)
+    });
+
+    expect(stats.totalDaysTraveled).toBe(16);
+  });
 });

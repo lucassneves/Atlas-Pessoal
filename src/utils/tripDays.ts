@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
 import type { City, Trip, TripDestination } from '@/types/models';
+import { formatLongDate, formatShortMonth } from '@/utils/format';
 
 export interface TripDayOption {
   dayNumber: number;
@@ -42,19 +43,13 @@ export function buildTripDayOptions(
       matchingDest ?? (dayNum === 1 && sortedDests.length > 0 ? sortedDests[0] : undefined);
     const city = fallbackDest ? cityById.get(fallbackDest.cityId) : undefined;
 
-    const monthShort = cursor.toFormat('LLL').replace('.', '').toLowerCase();
-    const longRaw = cursor.toLocaleString({
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
+    const monthShort = formatShortMonth(cursor);
 
     days.push({
       dayNumber: dayNum,
       dateISO,
       shortLabel: `Dia ${dayNum} · ${cursor.day} ${monthShort}${city ? ` · ${city.nome}` : ''}`,
-      longDateLabel: longRaw.charAt(0).toUpperCase() + longRaw.slice(1),
+      longDateLabel: formatLongDate(dateISO),
       cityId: city?.id,
       cityName: city?.nome,
     });

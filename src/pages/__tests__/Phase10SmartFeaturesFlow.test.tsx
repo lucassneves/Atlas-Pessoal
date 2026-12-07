@@ -73,7 +73,8 @@ describe('Fase 10 — Inteligência, Rotas 2D/3D, Busca Ctrl+K, Modo Em viagem e
     });
 
     const ignoreButtons = screen.getAllByRole('button', { name: /Ignorar este alerta/i });
-    fireEvent.click(ignoreButtons[0]);
+    expect(ignoreButtons[0]).toBeDefined();
+    fireEvent.click(ignoreButtons[0]!);
 
     await waitFor(async () => {
       const updated = await db.activities.get('act-museo-qua');
@@ -113,7 +114,8 @@ describe('Fase 10 — Inteligência, Rotas 2D/3D, Busca Ctrl+K, Modo Em viagem e
     });
 
     const nearbyHeading = screen.getAllByText(/Perto deste dia/i)[0];
-    const nearbySection = nearbyHeading.closest('div');
+    expect(nearbyHeading).toBeDefined();
+    const nearbySection = nearbyHeading!.closest('div');
     expect(nearbySection).not.toBeNull();
     expect(nearbySection?.textContent).toContain('Café Galletti Centro');
 
@@ -121,7 +123,7 @@ describe('Fase 10 — Inteligência, Rotas 2D/3D, Busca Ctrl+K, Modo Em viagem e
       /Adicionar ao dia/i.test(btn.textContent ?? ''),
     );
     expect(addButtons.length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(addButtons[0]);
+    fireEvent.click(addButtons[0]!);
 
     await waitFor(async () => {
       const createdActs = await db.activities
@@ -169,10 +171,10 @@ describe('Fase 10 — Inteligência, Rotas 2D/3D, Busca Ctrl+K, Modo Em viagem e
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Rotas \(1\)/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Rotas \(1\)/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Rotas \(1\)/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Rotas \(1\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Rota Andes Sul')).toBeInTheDocument();

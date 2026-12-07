@@ -46,7 +46,7 @@ describe('Fluxos da Fase 8 (Diário pós-viagem, Diário global e Lista de desej
     });
 
     // Criar nova memória favorita
-    fireEvent.click(screen.getByRole('button', { name: /Nova memória/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Nova memória/i }));
     fireEvent.change(screen.getByPlaceholderText(/Pôr do sol no Teleférico/i), {
       target: { value: 'Café quente após a neblina do Cotopaxi' },
     });
@@ -98,7 +98,8 @@ describe('Fluxos da Fase 8 (Diário pós-viagem, Diário global e Lista de desej
       target: { value: 'Ilha Sul da Nova Zelândia' },
     });
     const countrySelects = screen.getAllByRole('combobox');
-    fireEvent.change(countrySelects[1], { target: { value: 'NZ' } });
+    expect(countrySelects[1]).toBeDefined();
+    fireEvent.change(countrySelects[1]!, { target: { value: 'NZ' } });
     fireEvent.change(screen.getByPlaceholderText(/Abril–Maio/i), {
       target: { value: 'Março–Abril' },
     });
@@ -118,7 +119,8 @@ describe('Fluxos da Fase 8 (Diário pós-viagem, Diário global e Lista de desej
       target: { value: 'Ring Road na Islândia' },
     });
     const selects2 = screen.getAllByRole('combobox');
-    fireEvent.change(selects2[1], { target: { value: 'IS' } });
+    expect(selects2[1]).toBeDefined();
+    fireEvent.change(selects2[1]!, { target: { value: 'IS' } });
     fireEvent.change(screen.getByPlaceholderText(/Abril–Maio/i), {
       target: { value: 'Setembro–Outubro' },
     });

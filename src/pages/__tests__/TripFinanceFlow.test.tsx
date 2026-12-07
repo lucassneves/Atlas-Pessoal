@@ -48,7 +48,7 @@ describe('Fluxos da Fase 7 (Financeiro da viagem e Financeiro global)', () => {
     await waitFor(async () => {
       const lines = await db.budgetLines.where('tripId').equals('trip-equador-colombia').toArray();
       expect(lines).toHaveLength(1);
-      expect(lines[0].orcado).toBe(1500);
+      expect(lines[0]?.orcado).toBe(1500);
     });
   });
 
@@ -86,7 +86,9 @@ describe('Fluxos da Fase 7 (Financeiro da viagem e Financeiro global)', () => {
     fireEvent.change(screen.getByPlaceholderText(/Nova categoria/i), {
       target: { value: 'Gorjetas' },
     });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Adicionar' })[0]);
+    const addBtns = screen.getAllByRole('button', { name: 'Adicionar' });
+    expect(addBtns[0]).toBeDefined();
+    fireEvent.click(addBtns[0]!);
     fireEvent.click(screen.getByRole('button', { name: 'Salvar listas' }));
 
     await waitFor(async () => {

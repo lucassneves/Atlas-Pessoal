@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   addTripDestination,
@@ -7,6 +7,7 @@ import {
   updateTripDestination,
 } from '@/db/tripActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { City, Country, TripDestination } from '@/types/models';
 import { cn } from '@/utils/cn';
@@ -216,31 +217,8 @@ export function DestinationModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-destination-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-lg overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2
-            id="modal-destination-title"
-            className="font-serif text-xl font-semibold text-[var(--text-primary)]"
-          >
-            {isEditing ? 'Editar destino' : 'Adicionar destino'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
+    <Modal open={open} onClose={onClose} title={isEditing ? 'Editar destino' : 'Adicionar destino'} size="lg">
+      <form onSubmit={handleSubmit} className="space-y-4">
           {!isEditing && (
             <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-card)] bg-[var(--bg-subtle)] p-1">
               <button
@@ -429,7 +407,6 @@ export function DestinationModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

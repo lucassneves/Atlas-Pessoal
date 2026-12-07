@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { COUNTRY_STATUS_META, COUNTRY_STATUS_ORDER, createCity } from '@/db/atlasActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { CountryStatus, Subdivision } from '@/types/models';
 
@@ -149,31 +150,8 @@ export function NewCityModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-new-city-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-md overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <h2
-            id="modal-new-city-title"
-            className="font-serif text-xl font-semibold text-[var(--text-primary)]"
-          >
-            Nova cidade em {countryName}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+    <Modal open={open} onClose={onClose} title={`Nova cidade em ${countryName}`} size="md">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <SectionLabel className="mb-1">Nome *</SectionLabel>
             <div className="flex gap-2">
@@ -322,7 +300,6 @@ export function NewCityModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

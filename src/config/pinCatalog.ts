@@ -155,7 +155,7 @@ export function parsePinImageId(id: string): { icon: PinIconKey; color: string }
   const match = /^atlas-pin-([a-z_]+)-([0-9a-fA-F]{6})$/.exec(id);
   if (!match) return null;
   const [, rawIcon, rawHex] = match;
-  if (!(rawIcon in PIN_ICON_MAP)) return null;
+  if (!rawIcon || !rawHex || !(rawIcon in PIN_ICON_MAP)) return null;
   return {
     icon: rawIcon as PinIconKey,
     color: `#${rawHex.toUpperCase()}`,

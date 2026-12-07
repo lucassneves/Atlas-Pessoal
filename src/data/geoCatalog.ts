@@ -117,13 +117,12 @@ export function buildCountriesCatalog(): GeoCountrySeed[] {
         nome = intlName;
       }
     }
-    if (!nome) {
-      nome = Array.isArray(fallbackName) ? fallbackName[0] : fallbackName;
-    }
+    const rawFallback = Array.isArray(fallbackName) ? fallbackName[0] : fallbackName;
+    const resolvedNome: string = nome || rawFallback || iso2;
 
     entries.push({
       iso2,
-      nome,
+      nome: resolvedNome,
       continente,
       regiao: continente,
       isTerritorio: TERRITORIES_ISO2.has(iso2),

@@ -1,35 +1,37 @@
 import { DateTime } from 'luxon';
 import type { Trip, TripDestination, TripStatus } from '@/types/models';
 
-const CURRENCY_SYMBOL_OVERRIDES: Record<string, string> = {
-  USD: 'US$',
-  BRL: 'R$',
-  EUR: '€',
-  GBP: '£',
-  MXN: 'MX$',
-};
-
 export function formatMoney(valor: number, moeda = 'BRL'): string {
-  const formatted = new Intl.NumberFormat('pt-BR', {
-    style: 'currency',
-    currency: moeda,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(valor);
-
-  const symbol = CURRENCY_SYMBOL_OVERRIDES[moeda];
-  if (symbol && moeda === 'USD') {
-    return formatted.replace('US$', 'US$').replace(/\u00a0/g, ' ');
+  const safeVal = Number.isFinite(valor) ? valor : 0;
+  try {
+    return new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: moeda,
+    })
+      .format(safeVal)
+      .replace(/\u00a0/g, ' ');
+  } catch {
+    return `${moeda} ${safeVal.toFixed(2)}`;
   }
-  return formatted.replace(/\u00a0/g, ' ');
+}
+
+export function formatShortMonth(dt: DateTime): string {
+  return dt.setLocale('pt-BR').toFormat('LLL').replace('.', '').toLowerCase();
+}
+
+export function calculateInclusiveDays(inicio?: string, fim?: string): number | null {
+  if (!inicio || !fim) return null;
+  const start = DateTime.fromISO(inicio).startOf('day');
+  const end = DateTime.fromISO(fim).startOf('day');
+  if (!start.isValid || !end.isValid || end < start) return null;
+  return Math.max(1, Math.round(end.diff(start, 'days').days) + 1);
 }
 
 export function formatShortDate(isoDate?: string): string {
   if (!isoDate) return '';
   const dt = DateTime.fromISO(isoDate).setLocale('pt-BR');
   if (!dt.isValid) return isoDate;
-  const month = dt.toFormat('LLL').replace('.', '').toLowerCase();
-  return `${dt.day} ${month} ${dt.year}`;
+  return `${dt.day} ${formatShortMonth(dt)} ${dt.year}`;
 }
 
 export function formatPeriodRange(inicio?: string, fim?: string, dataEmAberto?: string): string {
@@ -42,9 +44,9 @@ export function formatPeriodRange(inicio?: string, fim?: string, dataEmAberto?: 
     return dataEmAberto || 'Data em aberto';
   }
 
-  const startMonth = start.toFormat('LLL').replace('.', '').toLowerCase();
-  const endMonth = end.toFormat('LLL').replace('.', '').toLowerCase();
-  const totalDays = Math.max(1, Math.round(end.diff(start, 'days').days) + 1);
+  const startMonth = formatShortMonth(start);
+  const endMonth = formatShortMonth(end);
+  const totalDays = calculateInclusiveDays(inicio, fim) ?? 1;
 
   if (start.year === end.year) {
     return `${start.day} ${startMonth} – ${end.day} ${endMonth} ${end.year} · ${totalDays} ${
@@ -69,8 +71,8 @@ export function formatPeriodWithoutDuration(
   if (!start.isValid || !end.isValid) {
     return dataEmAberto || 'Data em aberto';
   }
-  const startMonth = start.toFormat('LLL').replace('.', '').toLowerCase();
-  const endMonth = end.toFormat('LLL').replace('.', '').toLowerCase();
+  const startMonth = formatShortMonth(start);
+  const endMonth = formatShortMonth(end);
   if (start.year === end.year) {
     return `${start.day} ${startMonth} – ${end.day} ${endMonth} ${end.year}`;
   }
@@ -85,22 +87,20 @@ export function formatPeriodWithNights(
   if (!inicio || !fim) {
     return dataEmAberto || 'Data em aberto';
   }
-  const start = DateTime.fromISO(inicio).startOf('day').setLocale('pt-BR');
-  const end = DateTime.fromISO(fim).startOf('day').setLocale('pt-BR');
-  if (!start.isValid || !end.isValid) {
+  const days = calculateInclusiveDays(inicio, fim);
+  if (days === null) {
     return dataEmAberto || 'Data em aberto';
   }
-  const nights = Math.max(0, Math.round(end.diff(start, 'days').days));
-  const days = nights + 1;
+  const nights = Math.max(0, days - 1);
   const base = formatPeriodWithoutDuration(inicio, fim, dataEmAberto);
   return `${base} · ${days} ${days === 1 ? 'dia' : 'dias'}, ${nights} ${
     nights === 1 ? 'noite' : 'noites'
   }`;
 }
 
-export function formatDateTime(iso?: string): string {
+export function formatDateTime(iso?: string, zone?: string): string {
   if (!iso) return '—';
-  const dt = DateTime.fromISO(iso).setLocale('pt-BR');
+  const dt = (zone ? DateTime.fromISO(iso, { zone }) : DateTime.fromISO(iso)).setLocale('pt-BR');
   if (!dt.isValid) return iso;
   return dt.toFormat('dd/MM/yyyy, HH:mm');
 }

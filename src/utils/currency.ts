@@ -1,3 +1,4 @@
+import { DateTime } from 'luxon';
 import type { ExchangeRateEntry, Money } from '@/types/models';
 
 export const SUPPORTED_CURRENCIES: ReadonlyArray<{ code: string; label: string }> = [
@@ -19,6 +20,7 @@ export const SUPPORTED_CURRENCIES: ReadonlyArray<{ code: string; label: string }
 
 export interface CurrencyConversionResult {
   valorBRL: number;
+  semTaxa?: boolean;
   taxa?: {
     valor: number;
     data: string;
@@ -34,17 +36,19 @@ export function convertMoneyToBRL(
   money: Money,
   rateCache?: Record<string, ExchangeRateEntry>,
   manualRate?: number,
-  manualDate = new Date().toISOString().slice(0, 10),
+  manualDate = DateTime.local().toISODate() ?? new Date().toISOString().slice(0, 10),
 ): CurrencyConversionResult {
+  const safeVal = Number.isFinite(money.valor) ? money.valor : 0;
+
   if (money.moeda === 'BRL') {
-    return { valorBRL: Number(money.valor.toFixed(2)) };
+    return { valorBRL: Number(safeVal.toFixed(2)) };
   }
 
   if (typeof manualRate === 'number' && Number.isFinite(manualRate) && manualRate > 0) {
     return {
-      valorBRL: Number((money.valor * manualRate).toFixed(2)),
+      valorBRL: Number((safeVal * manualRate).toFixed(2)),
       taxa: {
-        valor: Number(manualRate.toFixed(4)),
+        valor: Number(manualRate.toFixed(6)),
         data: manualDate,
         fonte: 'Cotação manual',
       },
@@ -54,7 +58,7 @@ export function convertMoneyToBRL(
   const cached = rateCache?.[money.moeda];
   if (cached && cached.taxaBRL > 0) {
     return {
-      valorBRL: Number((money.valor * cached.taxaBRL).toFixed(2)),
+      valorBRL: Number((safeVal * cached.taxaBRL).toFixed(2)),
       taxa: {
         valor: cached.taxaBRL,
         data: cached.data,
@@ -63,7 +67,7 @@ export function convertMoneyToBRL(
     };
   }
 
-  return { valorBRL: Number(money.valor.toFixed(2)) };
+  return { valorBRL: Number(safeVal.toFixed(2)), semTaxa: true };
 }
 
 /**
@@ -74,6 +78,7 @@ export function convertBRLToCurrency(
   targetCurrency: string,
   rateCache?: Record<string, ExchangeRateEntry>,
 ): number | null {
+  if (!Number.isFinite(valorBRL)) return null;
   if (!targetCurrency || targetCurrency === 'BRL') {
     return Number(valorBRL.toFixed(2));
   }

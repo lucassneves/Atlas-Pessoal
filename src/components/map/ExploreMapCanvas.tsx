@@ -166,6 +166,11 @@ export function ExploreMapCanvas({
   const tempMarkerRef = useRef<maplibregl.Marker | null>(null);
   const styleLoadedRef = useRef(false);
   const terrainActiveRef = useRef(false);
+  const extrusionLayerIdsRef = useRef<string[]>([]);
+  const popupRafRef = useRef<number | null>(null);
+  const lastProjectedPopupRef = useRef<{ x: number; y: number } | null>(null);
+  const initialHomeRef = useRef(homeCoords);
+
   const originalHybridStylesRef = useRef<{
     labels: Map<
       string,
@@ -189,7 +194,7 @@ export function ExploreMapCanvas({
 
   const [webglSupported] = useState(() => supportsWebGL());
   const [styleLoaded, setStyleLoaded] = useState(false);
-  const [loadingMap, setLoadingMap] = useState(true);
+  const [loadingMap, setLoadingMap] = useState(() => webglSupported);
   const [tileError, setTileError] = useState(false);
 
   const callbacksRef = useRef({
@@ -198,21 +203,29 @@ export function ExploreMapCanvas({
     onProjectedPopupPointChange,
     onDraftRouteCoordsChange,
   });
-  callbacksRef.current = {
-    onMapClickEmpty,
-    onSelectPlace,
-    onProjectedPopupPointChange,
-    onDraftRouteCoordsChange,
-  };
+  useEffect(() => {
+    callbacksRef.current = {
+      onMapClickEmpty,
+      onSelectPlace,
+      onProjectedPopupPointChange,
+      onDraftRouteCoordsChange,
+    };
+  }, [onMapClickEmpty, onSelectPlace, onProjectedPopupPointChange, onDraftRouteCoordsChange]);
 
   const selectedPinCoordsRef = useRef(selectedPinCoords);
-  selectedPinCoordsRef.current = selectedPinCoords;
+  useEffect(() => {
+    selectedPinCoordsRef.current = selectedPinCoords;
+  }, [selectedPinCoords]);
 
   const movingPlaceIdRef = useRef(movingPlaceId);
-  movingPlaceIdRef.current = movingPlaceId;
+  useEffect(() => {
+    movingPlaceIdRef.current = movingPlaceId;
+  }, [movingPlaceId]);
 
   const drawingRouteRef = useRef(drawingRoute);
-  drawingRouteRef.current = drawingRoute;
+  useEffect(() => {
+    drawingRouteRef.current = drawingRoute;
+  }, [drawingRoute]);
 
   const countriesGeoJson = useMemo<FeatureCollection>(() => {
     const statusByIso2 = new Map(countries.map((c) => [c.iso2, c.status]));
@@ -289,7 +302,9 @@ export function ExploreMapCanvas({
   }, [places]);
 
   const placesRef = useRef(places);
-  placesRef.current = places;
+  useEffect(() => {
+    placesRef.current = places;
+  }, [places]);
 
   const routesGeoJson = useMemo<FeatureCollection<LineString>>(() => {
     return {
@@ -307,13 +322,15 @@ export function ExploreMapCanvas({
     placesGeoJson,
     routesGeoJson,
   });
-  dataRef.current = {
-    countriesGeoJson,
-    subdivisionsGeoJson,
-    citiesGeoJson,
-    placesGeoJson,
-    routesGeoJson,
-  };
+  useEffect(() => {
+    dataRef.current = {
+      countriesGeoJson,
+      subdivisionsGeoJson,
+      citiesGeoJson,
+      placesGeoJson,
+      routesGeoJson,
+    };
+  }, [countriesGeoJson, subdivisionsGeoJson, citiesGeoJson, placesGeoJson, routesGeoJson]);
 
   const togglesRef = useRef({
     baseMode,
@@ -324,7 +341,17 @@ export function ExploreMapCanvas({
     show3dBuildings,
     terrainExaggeration,
   });
-  togglesRef.current = {
+  useEffect(() => {
+    togglesRef.current = {
+      baseMode,
+      showMyCountries,
+      showPlaces,
+      showRoutes,
+      showTerrain,
+      show3dBuildings,
+      terrainExaggeration,
+    };
+  }, [
     baseMode,
     showMyCountries,
     showPlaces,
@@ -332,7 +359,7 @@ export function ExploreMapCanvas({
     showTerrain,
     show3dBuildings,
     terrainExaggeration,
-  };
+  ]);
 
   const syncTerrainForCurrentZoom = (map: maplibregl.Map, forceUpdate = false) => {
     const shouldActivate =
@@ -375,14 +402,16 @@ export function ExploreMapCanvas({
       map = new maplibregl.Map({
         container: containerRef.current,
         style: OPEN_MAP_PROVIDER.vectorStyleUrl,
-        center: [homeCoords.lon, homeCoords.lat],
+        center: [initialHomeRef.current.lon, initialHomeRef.current.lat],
         zoom: 2.3,
         pitch: 14,
         attributionControl: false,
       });
     } catch {
-      setTileError(true);
-      setLoadingMap(false);
+      queueMicrotask(() => {
+        setTileError(true);
+        setLoadingMap(false);
+      });
       return;
     }
 
@@ -403,432 +432,459 @@ export function ExploreMapCanvas({
     );
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 
+    const emitProjectedPopup = (next: { x: number; y: number } | null) => {
+      const prev = lastProjectedPopupRef.current;
+      if (
+        (prev === null && next === null) ||
+        (prev !== null && next !== null && prev.x === next.x && prev.y === next.y)
+      ) {
+        return;
+      }
+      lastProjectedPopupRef.current = next;
+      callbacksRef.current.onProjectedPopupPointChange?.(next);
+    };
+
     const syncProjectedPopup = () => {
       const coords = selectedPinCoordsRef.current;
       if (!coords) {
-        callbacksRef.current.onProjectedPopupPointChange?.(null);
+        emitProjectedPopup(null);
         return;
       }
-      const pt = map.project([coords.lon, coords.lat]);
-      callbacksRef.current.onProjectedPopupPointChange?.({ x: pt.x, y: pt.y });
+      if (popupRafRef.current !== null) return;
+      popupRafRef.current = requestAnimationFrame(() => {
+        popupRafRef.current = null;
+        const currentCoords = selectedPinCoordsRef.current;
+        if (!currentCoords) {
+          emitProjectedPopup(null);
+          return;
+        }
+        const pt = map.project([currentCoords.lon, currentCoords.lat]);
+        emitProjectedPopup({ x: Math.round(pt.x), y: Math.round(pt.y) });
+      });
     };
 
     map.on('style.load', () => {
-      styleLoadedRef.current = true;
-      setTileError(false);
-
       try {
-        map.setProjection({ type: 'globe' });
-      } catch {
-        // Fallback silencioso
-      }
+        styleLoadedRef.current = true;
+        setTileError(false);
 
-      try {
-        map.setSky({
-          'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0],
-        });
-      } catch {
-        // Fallback se sky não suportado
-      }
+        try {
+          map.setProjection({ type: 'globe' });
+        } catch {
+          // Fallback silencioso
+        }
 
-      enhanceVectorStyleDetails(map);
+        try {
+          map.setSky({
+            'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0],
+          });
+        } catch {
+          // Fallback se sky não suportado
+        }
 
-      const styleSnapshot = map.getStyle();
-      const layers = styleSnapshot.layers ?? [];
-      const styleSources = styleSnapshot.sources ?? {};
-      const vectorSourceKey = Object.keys(styleSources).find(
-        (key) => styleSources[key]?.type === 'vector',
-      );
+        enhanceVectorStyleDetails(map);
 
-      originalHybridStylesRef.current.labels.clear();
-      originalHybridStylesRef.current.boundaries.clear();
-      for (const layer of layers) {
-        if (layer.type === 'symbol' && layer.id !== 'places-cluster-count') {
-          try {
-            if (map.getLayoutProperty(layer.id, 'text-field') !== undefined) {
-              originalHybridStylesRef.current.labels.set(layer.id, {
-                textColor: map.getPaintProperty(layer.id, 'text-color'),
-                textHaloColor: map.getPaintProperty(layer.id, 'text-halo-color'),
-                textHaloWidth: map.getPaintProperty(layer.id, 'text-halo-width'),
-              });
-            }
-          } catch {
-            // Camada sem propriedades editáveis de texto
+        const styleSnapshot = map.getStyle();
+        const layers = styleSnapshot.layers ?? [];
+        const styleSources = styleSnapshot.sources ?? {};
+        const vectorSourceKey = Object.keys(styleSources).find(
+          (key) => styleSources[key]?.type === 'vector',
+        );
+
+        originalHybridStylesRef.current.labels.clear();
+        originalHybridStylesRef.current.boundaries.clear();
+        const extrusionIds: string[] = [];
+
+        for (const layer of layers) {
+          if (layer.type === 'fill-extrusion') {
+            extrusionIds.push(layer.id);
           }
-        } else if (
-          layer.id === 'boundary_2' ||
-          layer.id === 'boundary_3' ||
-          layer.id === 'boundary_disputed'
-        ) {
-          try {
-            originalHybridStylesRef.current.boundaries.set(layer.id, {
-              lineColor: map.getPaintProperty(layer.id, 'line-color'),
-              lineOpacity: map.getPaintProperty(layer.id, 'line-opacity'),
-            });
-          } catch {
-            // Camada opcional
+          if (layer.type === 'symbol' && layer.id !== 'places-cluster-count') {
+            try {
+              if (map.getLayoutProperty(layer.id, 'text-field') !== undefined) {
+                originalHybridStylesRef.current.labels.set(layer.id, {
+                  textColor: map.getPaintProperty(layer.id, 'text-color'),
+                  textHaloColor: map.getPaintProperty(layer.id, 'text-halo-color'),
+                  textHaloWidth: map.getPaintProperty(layer.id, 'text-halo-width'),
+                });
+              }
+            } catch {
+              // Camada sem propriedades editáveis de texto
+            }
+          } else if (
+            layer.id === 'boundary_2' ||
+            layer.id === 'boundary_3' ||
+            layer.id === 'boundary_disputed'
+          ) {
+            try {
+              originalHybridStylesRef.current.boundaries.set(layer.id, {
+                lineColor: map.getPaintProperty(layer.id, 'line-color'),
+                lineOpacity: map.getPaintProperty(layer.id, 'line-opacity'),
+              });
+            } catch {
+              // Camada opcional
+            }
           }
         }
-      }
+        extrusionLayerIdsRef.current = extrusionIds;
 
-      const underWaterAndRoadsId =
-        layers.find((l) => l.id === 'waterway_tunnel' || l.id === 'water')?.id ??
-        layers.find((l) => l.id.startsWith('road_'))?.id;
-      const boundaryOrLabelId =
-        layers.find((l) => l.id.startsWith('boundary_'))?.id ??
-        layers.find((l) => l.id.startsWith('label_'))?.id;
+        const underWaterAndRoadsId =
+          layers.find((l) => l.id === 'waterway_tunnel' || l.id === 'water')?.id ??
+          layers.find((l) => l.id.startsWith('road_'))?.id;
+        const boundaryOrLabelId =
+          layers.find((l) => l.id.startsWith('boundary_'))?.id ??
+          layers.find((l) => l.id.startsWith('label_'))?.id;
 
-      // Fonte Terreno DEM (AWS Terrarium)
-      if (!map.getSource('aws-terrain')) {
-        map.addSource('aws-terrain', {
-          type: 'raster-dem',
-          tiles: [OPEN_MAP_PROVIDER.terrainDemUrl],
-          encoding: OPEN_MAP_PROVIDER.terrainEncoding,
-          tileSize: 256,
-          maxzoom: OPEN_MAP_PROVIDER.terrainMaxZoom,
-          bounds: [-180, -85, 180, 85],
-        });
-      }
+        // Fonte Terreno DEM (AWS Terrarium)
+        if (!map.getSource('aws-terrain')) {
+          map.addSource('aws-terrain', {
+            type: 'raster-dem',
+            tiles: [OPEN_MAP_PROVIDER.terrainDemUrl],
+            encoding: OPEN_MAP_PROVIDER.terrainEncoding,
+            tileSize: 256,
+            maxzoom: OPEN_MAP_PROVIDER.terrainMaxZoom,
+            bounds: [-180, -85, 180, 85],
+          });
+        }
 
-      // Sombreamento de relevo (hillshade) visível desde o zoom continental no modo Mapa
-      if (!map.getLayer('atlas-hillshade')) {
-        map.addLayer(
-          {
-            id: 'atlas-hillshade',
-            type: 'hillshade',
-            source: 'aws-terrain',
-            minzoom: 2,
-            layout: {
-              visibility:
-                togglesRef.current.baseMode === 'mapa' && togglesRef.current.showTerrain
-                  ? 'visible'
-                  : 'none',
-            },
-            paint: {
-              'hillshade-exaggeration': 0.55,
-              'hillshade-illumination-direction': 315,
-              'hillshade-shadow-color': '#465e53',
-              'hillshade-highlight-color': '#f8faf6',
-              'hillshade-accent-color': '#6d877a',
-            },
-          },
-          underWaterAndRoadsId,
-        );
-      }
-
-      // Satélite Esri World Imagery + relevo híbrido + malha viária principal abaixo de fronteiras e nomes
-      if (!map.getSource('satellite-imagery')) {
-        map.addSource('satellite-imagery', {
-          type: 'raster',
-          tiles: [OPEN_MAP_PROVIDER.satelliteTileUrl],
-          tileSize: 256,
-          maxzoom: OPEN_MAP_PROVIDER.satelliteMaxZoom,
-          bounds: [-180, -85, 180, 85],
-        });
-        map.addLayer(
-          {
-            id: 'satellite-imagery-layer',
-            type: 'raster',
-            source: 'satellite-imagery',
-            layout: {
-              visibility: togglesRef.current.baseMode === 'satelite' ? 'visible' : 'none',
-            },
-            paint: {
-              'raster-resampling': 'linear',
-              'raster-saturation': 0.08,
-              'raster-contrast': 0.06,
-            },
-          },
-          boundaryOrLabelId,
-        );
-        map.addLayer(
-          {
-            id: 'atlas-satellite-hillshade',
-            type: 'hillshade',
-            source: 'aws-terrain',
-            minzoom: 4,
-            layout: {
-              visibility:
-                togglesRef.current.baseMode === 'satelite' && togglesRef.current.showTerrain
-                  ? 'visible'
-                  : 'none',
-            },
-            paint: {
-              'hillshade-exaggeration': 0.32,
-              'hillshade-illumination-direction': 315,
-              'hillshade-shadow-color': 'rgba(0, 0, 0, 0.45)',
-              'hillshade-highlight-color': 'rgba(255, 255, 255, 0.22)',
-              'hillshade-accent-color': 'rgba(0, 0, 0, 0.16)',
-            },
-          },
-          boundaryOrLabelId,
-        );
-        if (vectorSourceKey) {
+        // Sombreamento de relevo (hillshade) visível desde o zoom continental no modo Mapa
+        if (!map.getLayer('atlas-hillshade')) {
           map.addLayer(
             {
-              id: 'atlas-satellite-roads',
-              type: 'line',
-              source: vectorSourceKey,
-              'source-layer': 'transportation',
-              minzoom: 10,
-              filter: [
-                'match',
-                ['get', 'class'],
-                ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'],
-                true,
-                false,
-              ],
+              id: 'atlas-hillshade',
+              type: 'hillshade',
+              source: 'aws-terrain',
+              minzoom: 2,
               layout: {
-                visibility: togglesRef.current.baseMode === 'satelite' ? 'visible' : 'none',
-                'line-cap': 'round',
-                'line-join': 'round',
+                visibility:
+                  togglesRef.current.baseMode === 'mapa' && togglesRef.current.showTerrain
+                    ? 'visible'
+                    : 'none',
               },
               paint: {
-                'line-color': [
+                'hillshade-exaggeration': 0.55,
+                'hillshade-illumination-direction': 315,
+                'hillshade-shadow-color': '#465e53',
+                'hillshade-highlight-color': '#f8faf6',
+                'hillshade-accent-color': '#6d877a',
+              },
+            },
+            underWaterAndRoadsId,
+          );
+        }
+
+        // Satélite Esri World Imagery + relevo híbrido + malha viária principal abaixo de fronteiras e nomes
+        if (!map.getSource('satellite-imagery')) {
+          map.addSource('satellite-imagery', {
+            type: 'raster',
+            tiles: [OPEN_MAP_PROVIDER.satelliteTileUrl],
+            tileSize: 256,
+            maxzoom: OPEN_MAP_PROVIDER.satelliteMaxZoom,
+            bounds: [-180, -85, 180, 85],
+          });
+          map.addLayer(
+            {
+              id: 'satellite-imagery-layer',
+              type: 'raster',
+              source: 'satellite-imagery',
+              layout: {
+                visibility: togglesRef.current.baseMode === 'satelite' ? 'visible' : 'none',
+              },
+              paint: {
+                'raster-resampling': 'linear',
+                'raster-saturation': 0.08,
+                'raster-contrast': 0.06,
+              },
+            },
+            boundaryOrLabelId,
+          );
+          map.addLayer(
+            {
+              id: 'atlas-satellite-hillshade',
+              type: 'hillshade',
+              source: 'aws-terrain',
+              minzoom: 4,
+              layout: {
+                visibility:
+                  togglesRef.current.baseMode === 'satelite' && togglesRef.current.showTerrain
+                    ? 'visible'
+                    : 'none',
+              },
+              paint: {
+                'hillshade-exaggeration': 0.32,
+                'hillshade-illumination-direction': 315,
+                'hillshade-shadow-color': 'rgba(0, 0, 0, 0.45)',
+                'hillshade-highlight-color': 'rgba(255, 255, 255, 0.22)',
+                'hillshade-accent-color': 'rgba(0, 0, 0, 0.16)',
+              },
+            },
+            boundaryOrLabelId,
+          );
+          if (vectorSourceKey) {
+            map.addLayer(
+              {
+                id: 'atlas-satellite-roads',
+                type: 'line',
+                source: vectorSourceKey,
+                'source-layer': 'transportation',
+                minzoom: 10,
+                filter: [
                   'match',
                   ['get', 'class'],
-                  ['motorway', 'trunk'],
-                  'rgba(255, 214, 128, 0.72)',
-                  ['primary', 'secondary'],
-                  'rgba(255, 244, 214, 0.56)',
-                  'rgba(255, 255, 255, 0.34)',
+                  ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'],
+                  true,
+                  false,
                 ],
-                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 13, 1.4, 16, 2.6],
+                layout: {
+                  visibility: togglesRef.current.baseMode === 'satelite' ? 'visible' : 'none',
+                  'line-cap': 'round',
+                  'line-join': 'round',
+                },
+                paint: {
+                  'line-color': [
+                    'match',
+                    ['get', 'class'],
+                    ['motorway', 'trunk'],
+                    'rgba(255, 214, 128, 0.72)',
+                    ['primary', 'secondary'],
+                    'rgba(255, 244, 214, 0.56)',
+                    'rgba(255, 255, 255, 0.34)',
+                  ],
+                  'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 13, 1.4, 16, 2.6],
+                },
+              },
+              boundaryOrLabelId,
+            );
+          }
+        }
+
+        // Meus países (preenchimento sincronizado + contorno sempre visível no globo)
+        if (!map.getSource('atlas-countries-src')) {
+          map.addSource('atlas-countries-src', {
+            type: 'geojson',
+            data: dataRef.current.countriesGeoJson,
+          });
+          map.addLayer(
+            {
+              id: 'atlas-countries-fill',
+              type: 'fill',
+              source: 'atlas-countries-src',
+              layout: {
+                visibility: togglesRef.current.showMyCountries ? 'visible' : 'none',
+              },
+              paint: {
+                'fill-color': [
+                  'match',
+                  ['get', 'status'],
+                  'desejo',
+                  '#9e4b52',
+                  'visitado',
+                  '#d1a178',
+                  'explorado',
+                  '#aa6b44',
+                  'rgba(0,0,0,0)',
+                ],
+                'fill-opacity': [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  2,
+                  ['match', ['get', 'status'], 'desejo', 0.2, 'visitado', 0.24, 'explorado', 0.3, 0],
+                  6.5,
+                  ['match', ['get', 'status'], 'desejo', 0.12, 'visitado', 0.16, 'explorado', 0.22, 0],
+                  9.5,
+                  0,
+                ],
+              },
+            },
+            underWaterAndRoadsId,
+          );
+        }
+
+        // Subdivisões locais (27 estados BR + 4 nações UK)
+        if (!map.getSource('atlas-subdivisions-src')) {
+          map.addSource('atlas-subdivisions-src', {
+            type: 'geojson',
+            data: dataRef.current.subdivisionsGeoJson,
+          });
+          map.addLayer(
+            {
+              id: 'atlas-subdivisions-fill',
+              type: 'fill',
+              source: 'atlas-subdivisions-src',
+              minzoom: 2.5,
+              layout: {
+                visibility: togglesRef.current.showMyCountries ? 'visible' : 'none',
+              },
+              paint: {
+                'fill-color': [
+                  'match',
+                  ['get', 'status'],
+                  'desejo',
+                  '#9e4b52',
+                  'visitado',
+                  '#d1a178',
+                  'explorado',
+                  '#aa6b44',
+                  'rgba(0,0,0,0)',
+                ],
+                'fill-opacity': [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  2.5,
+                  ['match', ['get', 'status'], 'desejo', 0.18, 'visitado', 0.22, 'explorado', 0.28, 0],
+                  7,
+                  ['match', ['get', 'status'], 'desejo', 0.1, 'visitado', 0.14, 'explorado', 0.18, 0],
+                  9.5,
+                  0,
+                ],
+              },
+            },
+            underWaterAndRoadsId,
+          );
+        }
+
+        syncTerrainForCurrentZoom(map, true);
+
+        // Prédios 3D (fallback se estilo não tiver building-3d)
+        const hasBuildingExtrusion = extrusionIds.length > 0;
+        if (vectorSourceKey && !hasBuildingExtrusion && !map.getLayer('atlas-3d-buildings')) {
+          map.addLayer(
+            {
+              id: 'atlas-3d-buildings',
+              source: vectorSourceKey,
+              'source-layer': 'building',
+              type: 'fill-extrusion',
+              minzoom: 13,
+              layout: {
+                visibility: togglesRef.current.show3dBuildings ? 'visible' : 'none',
+              },
+              paint: {
+                'fill-extrusion-color': '#dfd9cc',
+                'fill-extrusion-height': [
+                  'coalesce',
+                  ['get', 'render_height'],
+                  ['get', 'height'],
+                  12,
+                ],
+                'fill-extrusion-base': [
+                  'coalesce',
+                  ['get', 'render_min_height'],
+                  ['get', 'min_height'],
+                  0,
+                ],
+                'fill-extrusion-opacity': 0.85,
               },
             },
             boundaryOrLabelId,
           );
         }
-      }
 
-      // Meus países (preenchimento sincronizado + contorno sempre visível no globo)
-      if (!map.getSource('atlas-countries-src')) {
-        map.addSource('atlas-countries-src', {
-          type: 'geojson',
-          data: dataRef.current.countriesGeoJson,
-        });
-        map.addLayer(
-          {
-            id: 'atlas-countries-fill',
-            type: 'fill',
-            source: 'atlas-countries-src',
+        // Cidades do Atlas 2D
+        if (!map.getSource('atlas-cities-src')) {
+          map.addSource('atlas-cities-src', {
+            type: 'geojson',
+            data: dataRef.current.citiesGeoJson,
+          });
+          map.addLayer({
+            id: 'atlas-cities-dots',
+            type: 'circle',
+            source: 'atlas-cities-src',
             layout: {
               visibility: togglesRef.current.showMyCountries ? 'visible' : 'none',
             },
             paint: {
-              'fill-color': [
-                'match',
-                ['get', 'status'],
-                'desejo',
-                '#9e4b52',
-                'visitado',
-                '#d1a178',
-                'explorado',
-                '#aa6b44',
-                'rgba(0,0,0,0)',
-              ],
-              'fill-opacity': [
-                'interpolate',
-                ['linear'],
-                ['zoom'],
-                2,
-                ['match', ['get', 'status'], 'desejo', 0.2, 'visitado', 0.24, 'explorado', 0.3, 0],
-                6.5,
-                ['match', ['get', 'status'], 'desejo', 0.12, 'visitado', 0.16, 'explorado', 0.22, 0],
-                9.5,
-                0,
-              ],
+              'circle-radius': 5,
+              'circle-color': '#123F46',
+              'circle-stroke-color': '#FCF8EC',
+              'circle-stroke-width': 1.5,
             },
-          },
-          underWaterAndRoadsId,
-        );
-      }
+          });
+        }
 
-      // Subdivisões locais (27 estados BR + 4 nações UK)
-      if (!map.getSource('atlas-subdivisions-src')) {
-        map.addSource('atlas-subdivisions-src', {
-          type: 'geojson',
-          data: dataRef.current.subdivisionsGeoJson,
-        });
-        map.addLayer(
-          {
-            id: 'atlas-subdivisions-fill',
-            type: 'fill',
-            source: 'atlas-subdivisions-src',
-            minzoom: 2.5,
+        // Rotas desenhadas pelo usuário sincronizadas com o Atlas 2D
+        if (!map.getSource('atlas-routes-src')) {
+          map.addSource('atlas-routes-src', {
+            type: 'geojson',
+            data: dataRef.current.routesGeoJson,
+          });
+          const routesVis = togglesRef.current.showRoutes ? 'visible' : 'none';
+          map.addLayer({
+            id: 'atlas-routes-casing',
+            type: 'line',
+            source: 'atlas-routes-src',
             layout: {
-              visibility: togglesRef.current.showMyCountries ? 'visible' : 'none',
+              visibility: routesVis,
+              'line-cap': 'round',
+              'line-join': 'round',
             },
             paint: {
-              'fill-color': [
-                'match',
-                ['get', 'status'],
-                'desejo',
-                '#9e4b52',
-                'visitado',
-                '#d1a178',
-                'explorado',
-                '#aa6b44',
-                'rgba(0,0,0,0)',
-              ],
-              'fill-opacity': [
-                'interpolate',
-                ['linear'],
-                ['zoom'],
-                2.5,
-                ['match', ['get', 'status'], 'desejo', 0.18, 'visitado', 0.22, 'explorado', 0.28, 0],
-                7,
-                ['match', ['get', 'status'], 'desejo', 0.1, 'visitado', 0.14, 'explorado', 0.18, 0],
-                9.5,
-                0,
-              ],
+              'line-color': 'rgba(255, 255, 255, 0.85)',
+              'line-width': 5.5,
             },
-          },
-          underWaterAndRoadsId,
-        );
-      }
-
-      syncTerrainForCurrentZoom(map, true);
-
-      // Prédios 3D (fallback se estilo não tiver building-3d)
-      const hasBuildingExtrusion = layers.some((l) => l.type === 'fill-extrusion');
-      if (vectorSourceKey && !hasBuildingExtrusion && !map.getLayer('atlas-3d-buildings')) {
-        map.addLayer(
-          {
-            id: 'atlas-3d-buildings',
-            source: vectorSourceKey,
-            'source-layer': 'building',
-            type: 'fill-extrusion',
-            minzoom: 13,
+          });
+          map.addLayer({
+            id: 'atlas-routes-line',
+            type: 'line',
+            source: 'atlas-routes-src',
             layout: {
-              visibility: togglesRef.current.show3dBuildings ? 'visible' : 'none',
+              visibility: routesVis,
+              'line-cap': 'round',
+              'line-join': 'round',
             },
             paint: {
-              'fill-extrusion-color': '#dfd9cc',
-              'fill-extrusion-height': [
-                'coalesce',
-                ['get', 'render_height'],
-                ['get', 'height'],
-                12,
-              ],
-              'fill-extrusion-base': [
-                'coalesce',
-                ['get', 'render_min_height'],
-                ['get', 'min_height'],
-                0,
-              ],
-              'fill-extrusion-opacity': 0.85,
+              'line-color': ['coalesce', ['get', 'cor'], '#15464E'],
+              'line-width': 3.5,
             },
-          },
-          boundaryOrLabelId,
-        );
-      }
+          });
+        }
 
-      // Cidades do Atlas 2D
-      if (!map.getSource('atlas-cities-src')) {
-        map.addSource('atlas-cities-src', {
-          type: 'geojson',
-          data: dataRef.current.citiesGeoJson,
-        });
-        map.addLayer({
-          id: 'atlas-cities-dots',
-          type: 'circle',
-          source: 'atlas-cities-src',
-          layout: {
-            visibility: togglesRef.current.showMyCountries ? 'visible' : 'none',
-          },
-          paint: {
-            'circle-radius': 5,
-            'circle-color': '#123F46',
-            'circle-stroke-color': '#FCF8EC',
-            'circle-stroke-width': 1.5,
-          },
-        });
-      }
+        // Lugares / Pins com cluster automático e sprites diferenciados
+        if (!map.getSource('atlas-places-src')) {
+          registerDefaultPinImages(map);
+          registerPlacePinImages(map, placesRef.current);
 
-      // Rotas desenhadas pelo usuário sincronizadas com o Atlas 2D
-      if (!map.getSource('atlas-routes-src')) {
-        map.addSource('atlas-routes-src', {
-          type: 'geojson',
-          data: dataRef.current.routesGeoJson,
-        });
-        const routesVis = togglesRef.current.showRoutes ? 'visible' : 'none';
-        map.addLayer({
-          id: 'atlas-routes-casing',
-          type: 'line',
-          source: 'atlas-routes-src',
-          layout: {
-            visibility: routesVis,
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-          paint: {
-            'line-color': 'rgba(255, 255, 255, 0.85)',
-            'line-width': 5.5,
-          },
-        });
-        map.addLayer({
-          id: 'atlas-routes-line',
-          type: 'line',
-          source: 'atlas-routes-src',
-          layout: {
-            visibility: routesVis,
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-          paint: {
-            'line-color': ['coalesce', ['get', 'cor'], '#15464E'],
-            'line-width': 3.5,
-          },
-        });
-      }
+          map.addSource('atlas-places-src', {
+            type: 'geojson',
+            data: dataRef.current.placesGeoJson,
+            cluster: true,
+            clusterMaxZoom: 11,
+            clusterRadius: 42,
+          });
 
-      // Lugares / Pins com cluster automático e sprites diferenciados
-      if (!map.getSource('atlas-places-src')) {
-        registerDefaultPinImages(map);
-        registerPlacePinImages(map, placesRef.current);
+          const placeVisibility = togglesRef.current.showPlaces ? 'visible' : 'none';
 
-        map.addSource('atlas-places-src', {
-          type: 'geojson',
-          data: dataRef.current.placesGeoJson,
-          cluster: true,
-          clusterMaxZoom: 11,
-          clusterRadius: 42,
-        });
+          map.addLayer({
+            id: 'places-clusters',
+            type: 'circle',
+            source: 'atlas-places-src',
+            filter: ['has', 'point_count'],
+            layout: { visibility: placeVisibility },
+            paint: {
+              'circle-color': '#123B41',
+              'circle-radius': ['step', ['get', 'point_count'], 15, 10, 20, 30, 25],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#ffffff',
+            },
+          });
 
-        const placeVisibility = togglesRef.current.showPlaces ? 'visible' : 'none';
+          map.addLayer({
+            id: 'places-cluster-count',
+            type: 'symbol',
+            source: 'atlas-places-src',
+            filter: ['has', 'point_count'],
+            layout: {
+              visibility: placeVisibility,
+              'text-field': ['get', 'point_count_abbreviated'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': 12,
+            },
+            paint: {
+              'text-color': '#ffffff',
+            },
+          });
 
-        map.addLayer({
-          id: 'places-clusters',
-          type: 'circle',
-          source: 'atlas-places-src',
-          filter: ['has', 'point_count'],
-          layout: { visibility: placeVisibility },
-          paint: {
-            'circle-color': '#123B41',
-            'circle-radius': ['step', ['get', 'point_count'], 15, 10, 20, 30, 25],
-            'circle-stroke-width': 2,
-            'circle-stroke-color': '#ffffff',
-          },
-        });
-
-        map.addLayer({
-          id: 'places-cluster-count',
-          type: 'symbol',
-          source: 'atlas-places-src',
-          filter: ['has', 'point_count'],
-          layout: {
-            visibility: placeVisibility,
-            'text-field': ['get', 'point_count_abbreviated'],
-            'text-font': ['Noto Sans Bold'],
-            'text-size': 12,
-          },
-          paint: {
-            'text-color': '#ffffff',
-          },
-        });
-
-        if (typeof document !== 'undefined') {
           map.addLayer({
             id: 'places-unclustered',
             type: 'symbol',
@@ -842,56 +898,50 @@ export function ExploreMapCanvas({
               'icon-allow-overlap': true,
             },
           });
-        } else {
-          map.addLayer({
-            id: 'places-unclustered',
-            type: 'circle',
-            source: 'atlas-places-src',
-            filter: ['!', ['has', 'point_count']],
-            layout: { visibility: placeVisibility },
-            paint: {
-              'circle-color': ['get', 'pinColor'],
-              'circle-radius': 7,
-              'circle-stroke-width': 2,
-              'circle-stroke-color': '#ffffff',
-            },
-          });
         }
-      }
 
-      map.on('click', 'places-clusters', async (e) => {
-        if (movingPlaceIdRef.current) return;
-        const feature = e.features?.[0];
-        if (!feature) return;
-        const clusterId = feature.properties?.cluster_id as number | undefined;
-        const source = map.getSource('atlas-places-src') as maplibregl.GeoJSONSource | undefined;
-        if (!source || clusterId === undefined) return;
+        setStyleLoaded(true);
+      } catch (err) {
+        console.warn('[ExploreMapCanvas] Falha ao configurar camadas do mapa:', err);
+        setTileError(true);
+      } finally {
+        setLoadingMap(false);
+      }
+    });
+
+    map.on('click', 'places-clusters', async (e) => {
+      if (movingPlaceIdRef.current || drawingRouteRef.current) return;
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const clusterId = feature.properties?.cluster_id as number | undefined;
+      const source = map.getSource('atlas-places-src') as maplibregl.GeoJSONSource | undefined;
+      if (!source || clusterId === undefined) return;
+      try {
         const zoom = await source.getClusterExpansionZoom(clusterId);
         const coords = (feature.geometry as Point).coordinates as [number, number];
         map.easeTo({ center: coords, zoom });
-      });
-
-      map.on('click', 'places-unclustered', (e) => {
-        if (movingPlaceIdRef.current) return;
-        const feature = e.features?.[0];
-        const id = feature?.properties?.id as string | undefined;
-        if (id) {
-          callbacksRef.current.onSelectPlace(id);
-        }
-      });
-
-      for (const layerId of ['places-clusters', 'places-unclustered']) {
-        map.on('mouseenter', layerId, () => {
-          map.getCanvas().style.cursor = movingPlaceIdRef.current ? 'crosshair' : 'pointer';
-        });
-        map.on('mouseleave', layerId, () => {
-          map.getCanvas().style.cursor = movingPlaceIdRef.current ? 'crosshair' : '';
-        });
+      } catch {
+        // Fonte pode ter sido recarregada durante o clique
       }
-
-      setStyleLoaded(true);
-      setLoadingMap(false);
     });
+
+    map.on('click', 'places-unclustered', (e) => {
+      if (movingPlaceIdRef.current || drawingRouteRef.current) return;
+      const feature = e.features?.[0];
+      const id = feature?.properties?.id as string | undefined;
+      if (id) {
+        callbacksRef.current.onSelectPlace(id);
+      }
+    });
+
+    for (const layerId of ['places-clusters', 'places-unclustered']) {
+      map.on('mouseenter', layerId, () => {
+        map.getCanvas().style.cursor = movingPlaceIdRef.current ? 'crosshair' : 'pointer';
+      });
+      map.on('mouseleave', layerId, () => {
+        map.getCanvas().style.cursor = movingPlaceIdRef.current ? 'crosshair' : '';
+      });
+    }
 
     map.on('styleimagemissing', (ev) => {
       const parsed = parsePinImageId(ev.id);
@@ -934,15 +984,28 @@ export function ExploreMapCanvas({
     });
 
     return () => {
+      if (popupRafRef.current !== null) {
+        cancelAnimationFrame(popupRafRef.current);
+        popupRafRef.current = null;
+      }
+      if (terraDrawRef.current) {
+        try {
+          terraDrawRef.current.stop();
+        } catch {
+          // Silencia erro ao parar TerraDraw na desmontagem
+        }
+        terraDrawRef.current = null;
+      }
       homeMarkerRef.current?.remove();
+      homeMarkerRef.current = null;
       tempMarkerRef.current?.remove();
+      tempMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
       styleLoadedRef.current = false;
       terrainActiveRef.current = false;
       setStyleLoaded(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglSupported]);
 
   useEffect(() => {
@@ -1130,9 +1193,9 @@ export function ExploreMapCanvas({
         show3dBuildings ? 'visible' : 'none',
       );
     }
-    for (const layer of map.getStyle().layers ?? []) {
-      if (layer.type === 'fill-extrusion' && layer.id !== 'atlas-3d-buildings') {
-        map.setLayoutProperty(layer.id, 'visibility', show3dBuildings ? 'visible' : 'none');
+    for (const layerId of extrusionLayerIdsRef.current) {
+      if (layerId !== 'atlas-3d-buildings' && map.getLayer(layerId)) {
+        map.setLayoutProperty(layerId, 'visibility', show3dBuildings ? 'visible' : 'none');
       }
     }
 
@@ -1194,18 +1257,26 @@ export function ExploreMapCanvas({
     terrainExaggeration,
   ]);
 
-  // Marcador verde da "Minha casa"
+  // Marcador verde da "Minha casa" (atualizado in-place quando já criado)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    homeMarkerRef.current?.remove();
+    if (homeMarkerRef.current) {
+      homeMarkerRef.current.setLngLat([homeCoords.lon, homeCoords.lat]);
+      homeMarkerRef.current.getElement().title = `Minha casa: ${homeCoords.nome}`;
+      homeMarkerRef.current.getElement().setAttribute('aria-label', `Minha casa: ${homeCoords.nome}`);
+      return;
+    }
+
     const el = document.createElement('div');
     el.className =
       'flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-[#1F6F78] text-white shadow-md';
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', `Minha casa: ${homeCoords.nome}`);
     el.title = `Minha casa: ${homeCoords.nome}`;
     el.innerHTML =
-      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
 
     homeMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat([homeCoords.lon, homeCoords.lat])
@@ -1221,6 +1292,7 @@ export function ExploreMapCanvas({
     tempMarkerRef.current = null;
 
     if (!selectedPinCoords) {
+      lastProjectedPopupRef.current = null;
       callbacksRef.current.onProjectedPopupPointChange?.(null);
       return;
     }
@@ -1233,7 +1305,9 @@ export function ExploreMapCanvas({
       .addTo(map);
 
     const pt = map.project([selectedPinCoords.lon, selectedPinCoords.lat]);
-    callbacksRef.current.onProjectedPopupPointChange?.({ x: pt.x, y: pt.y });
+    const rounded = { x: Math.round(pt.x), y: Math.round(pt.y) };
+    lastProjectedPopupRef.current = rounded;
+    callbacksRef.current.onProjectedPopupPointChange?.(rounded);
   }, [selectedPinCoords]);
 
   // Voar câmera quando `cameraTarget` mudar
@@ -1256,9 +1330,31 @@ export function ExploreMapCanvas({
     map.easeTo({ pitch: pitchCommand.pitch, duration: 500 });
   }, [pitchCommand]);
 
+  const handleRetryMap = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    setTileError(false);
+    setLoadingMap(true);
+    try {
+      if (!styleLoadedRef.current) {
+        map.setStyle(OPEN_MAP_PROVIDER.vectorStyleUrl);
+      } else {
+        map.triggerRepaint();
+        setLoadingMap(false);
+      }
+    } catch {
+      setTileError(true);
+      setLoadingMap(false);
+    }
+  };
+
   if (!webglSupported) {
     return (
-      <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-2xl border border-[var(--border-card)] bg-[#113C42] p-6 text-center text-white">
+      <div
+        role="region"
+        aria-label="Mapa interativo 3D indisponível sem WebGL"
+        className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-2xl border border-[var(--border-card)] bg-[#113C42] p-6 text-center text-white"
+      >
         <p className="font-serif text-xl font-semibold">Visualização 3D requer WebGL</p>
         <p className="mt-2 max-w-md text-xs text-white/80">
           Seu navegador ou ambiente atual está sem aceleração WebGL. Você ainda pode buscar
@@ -1269,11 +1365,19 @@ export function ExploreMapCanvas({
   }
 
   return (
-    <div className="relative h-full min-h-[460px] w-full overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[#113C42]">
+    <div
+      role="region"
+      aria-label="Mapa interativo 3D"
+      className="relative h-full min-h-[460px] w-full overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[#113C42]"
+    >
       <div ref={containerRef} className="h-full w-full" />
 
       {loadingMap && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#113C42]/70 text-white">
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#113C42]/70 text-white"
+        >
           <div className="flex items-center gap-2.5 rounded-full bg-[#122427]/90 px-4 py-2 text-xs shadow-lg">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
             <span>Carregando o mapa…</span>
@@ -1282,9 +1386,22 @@ export function ExploreMapCanvas({
       )}
 
       {tileError && (
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded-xl bg-[#122427]/90 px-3 py-2 text-xs text-white shadow-md">
-          Tiles de mapa indisponíveis no momento (offline ou erro de rede). Seus pins salvos
-          continuam disponíveis no painel lateral.
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-xl bg-[#122427]/92 px-3 py-2 text-xs text-white shadow-md"
+        >
+          <span>
+            Tiles de mapa indisponíveis no momento (offline ou erro de rede). Seus pins salvos
+            continuam disponíveis no painel lateral.
+          </span>
+          <button
+            type="button"
+            onClick={handleRetryMap}
+            className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25 cursor-pointer"
+          >
+            Tentar novamente
+          </button>
         </div>
       )}
     </div>

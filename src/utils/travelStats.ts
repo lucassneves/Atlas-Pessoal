@@ -9,6 +9,7 @@ import type {
   Trip,
   TripDestination,
 } from '@/types/models';
+import { calculateInclusiveDays } from '@/utils/format';
 
 export interface TravelAchievement {
   id: string;
@@ -44,12 +45,50 @@ export interface ComputedTravelStats {
 
 const COMPLETED_OR_ACTIVE = new Set(['concluida', 'andamento']);
 
-function calculateInclusiveDays(inicio?: string, fim?: string): number | null {
-  if (!inicio || !fim) return null;
-  const start = DateTime.fromISO(inicio).startOf('day');
-  const end = DateTime.fromISO(fim).startOf('day');
-  if (!start.isValid || !end.isValid || end < start) return null;
-  return Math.max(1, Math.round(end.diff(start, 'days').days) + 1);
+function computeMergedTraveledDays(trips: Trip[], todayISO: string): number {
+  const todayDt = DateTime.fromISO(todayISO).startOf('day');
+  const intervals: Array<{ start: DateTime; end: DateTime }> = [];
+
+  for (const trip of trips) {
+    if (!COMPLETED_OR_ACTIVE.has(trip.status)) continue;
+    if (!trip.inicio || !trip.fim) continue;
+    const start = DateTime.fromISO(trip.inicio).startOf('day');
+    let end = DateTime.fromISO(trip.fim).startOf('day');
+    if (!start.isValid || !end.isValid || end < start) continue;
+
+    if (trip.status === 'andamento' && todayDt.isValid) {
+      if (start > todayDt) continue;
+      if (end > todayDt) end = todayDt;
+    }
+
+    intervals.push({ start, end });
+  }
+
+  if (intervals.length === 0) return 0;
+
+  intervals.sort((a, b) => a.start.toMillis() - b.start.toMillis());
+  const first = intervals[0];
+  if (!first) return 0;
+
+  const merged: Array<{ start: DateTime; end: DateTime }> = [{ ...first }];
+  for (let i = 1; i < intervals.length; i += 1) {
+    const curr = intervals[i];
+    const last = merged[merged.length - 1];
+    if (!curr || !last) continue;
+
+    if (curr.start <= last.end.plus({ days: 1 })) {
+      if (curr.end > last.end) {
+        last.end = curr.end;
+      }
+    } else {
+      merged.push({ ...curr });
+    }
+  }
+
+  return merged.reduce((sum, interval) => {
+    const days = Math.max(1, Math.round(interval.end.diff(interval.start, 'days').days) + 1);
+    return sum + days;
+  }, 0);
 }
 
 export function computeTravelStats({
@@ -60,6 +99,7 @@ export function computeTravelStats({
   destinations,
   places,
   homeCoords,
+  todayISO = DateTime.local().toISODate() ?? new Date().toISOString().slice(0, 10),
 }: {
   countries: Country[];
   subdivisions: Subdivision[];
@@ -68,6 +108,7 @@ export function computeTravelStats({
   destinations: TripDestination[];
   places: Place[];
   homeCoords: { lat: number; lon: number };
+  todayISO?: string;
 }): ComputedTravelStats {
   const countryByIso2 = new Map<string, Country>();
   for (const c of countries) countryByIso2.set(c.iso2, c);
@@ -86,15 +127,9 @@ export function computeTravelStats({
   }
 
   let totalKm = 0;
-  let totalDaysTraveled = 0;
 
   for (const trip of trips) {
     if (!COMPLETED_OR_ACTIVE.has(trip.status)) continue;
-
-    const days = calculateInclusiveDays(trip.inicio, trip.fim);
-    if (days !== null) {
-      totalDaysTraveled += days;
-    }
 
     const tripDests = (destsByTrip.get(trip.id) ?? [])
       .map((d) => cityById.get(d.cityId))
@@ -115,6 +150,8 @@ export function computeTravelStats({
       });
     }
   }
+
+  const totalDaysTraveled = computeMergedTraveledDays(trips, todayISO);
 
   const visitedCountries = countries.filter(
     (c) => !c.isTerritorio && (c.status === 'visitado' || c.status === 'explorado'),
@@ -183,64 +220,72 @@ export function computeTravelStats({
   const completedTripsCount = trips.filter((t) => t.status === 'concluida').length;
   const savedPlacesCount = places.filter((p) => !p.isCasa).length;
 
-  const achievements: TravelAchievement[] = [
+  const achievementSpecs: ReadonlyArray<{
+    id: string;
+    title: string;
+    description: string;
+    value: number;
+    target: number;
+  }> = [
     {
       id: 'first-country',
       title: 'Primeiro carimbo',
       description: 'Marcar 1 país como visitado ou explorado',
-      achieved: visitedCount >= 1,
-      current: Math.min(visitedCount, 1),
+      value: visitedCount,
       target: 1,
     },
     {
       id: 'five-countries',
       title: 'Cinco fronteiras',
       description: 'Alcançar 5 países no seu atlas',
-      achieved: visitedCount >= 5,
-      current: Math.min(visitedCount, 5),
+      value: visitedCount,
       target: 5,
     },
     {
       id: 'ten-countries',
       title: 'Explorador de 10 países',
       description: 'Alcançar 10 países visitados ou explorados',
-      achieved: visitedCount >= 10,
-      current: Math.min(visitedCount, 10),
+      value: visitedCount,
       target: 10,
     },
     {
       id: 'two-continents',
       title: 'Além do continente',
       description: 'Explorar 2 ou mais continentes',
-      achieved: continentsCount >= 2,
-      current: Math.min(continentsCount, 2),
+      value: continentsCount,
       target: 2,
     },
     {
       id: 'br-five-states',
       title: 'Brasil por dentro',
       description: 'Marcar 5 estados brasileiros',
-      achieved: brStatesCount >= 5,
-      current: Math.min(brStatesCount, 5),
+      value: brStatesCount,
       target: 5,
     },
     {
       id: 'first-trip-done',
       title: 'Viagem concluída',
       description: 'Concluir 1 viagem planejada',
-      achieved: completedTripsCount >= 1,
-      current: Math.min(completedTripsCount, 1),
+      value: completedTripsCount,
       target: 1,
     },
     {
       id: 'ten-places',
       title: 'Cartógrafo de pins',
       description: 'Salvar 10 pontos de interesse no mapa',
-      achieved: savedPlacesCount >= 10,
-      current: Math.min(savedPlacesCount, 10),
+      value: savedPlacesCount,
       target: 10,
     },
   ];
+
+  const achievements: TravelAchievement[] = achievementSpecs.map((spec) => ({
+    id: spec.id,
+    title: spec.title,
+    description: spec.description,
+    achieved: spec.value >= spec.target,
+    current: Math.min(spec.value, spec.target),
+    target: spec.target,
+  }));
 
   return {
     totalKmApprox: Math.round(totalKm),

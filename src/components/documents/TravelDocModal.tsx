@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   TRAVEL_DOC_STATUS_LABELS,
@@ -9,7 +9,10 @@ import {
   saveTravelDoc,
 } from '@/db/documentActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
+import { parseDecimalPtBr } from '@/utils/parseDecimal';
+import { formatZodError } from '@/utils/zodError';
 import type {
   Country,
   TravelDoc,
@@ -117,8 +120,8 @@ export function TravelDocModal({
     e.preventDefault();
     setFormError(null);
 
-    const parsedCost = custoStr.trim() ? Number(custoStr.trim().replace(',', '.')) : undefined;
-    if (parsedCost !== undefined && (Number.isNaN(parsedCost) || parsedCost < 0)) {
+    const parsedCost = custoStr.trim() ? parseDecimalPtBr(custoStr) : undefined;
+    if (custoStr.trim() && (parsedCost === undefined || parsedCost < 0)) {
       const msg = 'Informe um valor numérico válido para o custo.';
       setFormError(msg);
       toast.error(msg);
@@ -152,20 +155,10 @@ export function TravelDocModal({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível salvar o documento. Confira os campos.';
-      // Extrair mensagem amigável caso seja ZodError serializado
-      let friendly = message;
-      try {
-        const parsedErr = JSON.parse(message) as Array<{ message?: string }>;
-        if (Array.isArray(parsedErr) && parsedErr[0]?.message) {
-          friendly = parsedErr[0].message;
-        }
-      } catch {
-        // Mensagem já é texto simples
-      }
+      const friendly = formatZodError(
+        err,
+        'Não foi possível salvar o documento. Confira os campos.',
+      );
       setFormError(friendly);
       toast.error(friendly);
     } finally {
@@ -174,30 +167,7 @@ export function TravelDocModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-travel-doc-title"
-    >
-      <div className="atlas-card max-h-[92vh] w-full max-w-2xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2
-            id="modal-travel-doc-title"
-            className="font-serif text-xl font-semibold text-[var(--text-primary)]"
-          >
-            {isEditing ? 'Editar documento' : 'Novo documento'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
+    <Modal open={open} onClose={onClose} title={isEditing ? 'Editar documento' : 'Novo documento'} size="2xl">
         {/* Aviso obrigatório de privacidade (Regra 12 e §4.5.8) */}
         <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[var(--chip-alert-fg)]/25 bg-[var(--chip-alert-bg)]/45 p-3 text-xs text-[var(--text-primary)]">
           <AlertTriangle
@@ -272,6 +242,9 @@ export function TravelDocModal({
                   placeholder="Ex.: Passaporte brasileiro, seguro viagem"
                   className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card)] px-3 py-2 text-sm"
                 />
+                <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                  Por privacidade, não informe números completos de documentos.
+                </span>
               </label>
 
               <label className="block">
@@ -317,8 +290,13 @@ export function TravelDocModal({
                 <input
                   type="text"
                   maxLength={4}
+                  autoComplete="off"
+                  pattern="[A-Za-z0-9]{0,4}"
                   value={ultimos4}
-                  onChange={(e) => setUltimos4(e.target.value.slice(0, 4))}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^A-Za-z0-9]/g, '');
+                    setUltimos4(clean.length > 4 ? clean.slice(-4) : clean);
+                  }}
                   placeholder="opcional"
                   className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card)] px-3 py-2 text-sm"
                 />
@@ -427,6 +405,9 @@ export function TravelDocModal({
                 placeholder="Ex.: gaveta do escritório; PDF no cofre do gerenciador de senhas"
                 className="w-full rounded-xl border border-[var(--border-card)] bg-[var(--bg-card)] px-3 py-2 text-sm"
               />
+              <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                Registre apenas o local físico ou referência externa — evite senhas ou números completos.
+              </span>
             </label>
 
             <label className="block">
@@ -479,7 +460,6 @@ export function TravelDocModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

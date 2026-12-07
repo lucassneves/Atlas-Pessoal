@@ -28,6 +28,12 @@ export function useTheme() {
   );
 
   useEffect(() => {
+    try {
+      localStorage.setItem('atlas-theme', preference);
+    } catch {
+      // Ignora erro de quota/privacidade no storage
+    }
+
     const apply = () => {
       const next = resolveAppliedTheme(preference);
       setResolvedTheme(next);
@@ -57,7 +63,7 @@ export function useTheme() {
 
   const cycleTheme = useCallback(async () => {
     const idx = THEME_ORDER.indexOf(preference);
-    const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+    const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length] ?? 'auto';
     await setTheme(next);
     return next;
   }, [preference, setTheme]);

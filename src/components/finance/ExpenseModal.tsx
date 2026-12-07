@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   EXPENSE_STATUS_LABELS,
@@ -12,10 +12,12 @@ import {
 } from '@/db/financeActions';
 import { fetchAndCacheExchangeRates } from '@/services/exchangeRates';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { City, Expense, Settings, Trip } from '@/types/models';
 import { SUPPORTED_CURRENCIES, convertMoneyToBRL } from '@/utils/currency';
 import { formatMoney, formatShortDate } from '@/utils/format';
+import { parseDecimalPtBr } from '@/utils/parseDecimal';
 
 interface ExpenseModalProps {
   open: boolean;
@@ -106,11 +108,11 @@ export function ExpenseModal({
 
   if (!open) return null;
 
-  const parsedValor = Number(valorStr.trim().replace(',', '.'));
-  const parsedManualRate = Number(manualRateStr.trim().replace(',', '.'));
-  const validValor = Number.isFinite(parsedValor) && parsedValor >= 0 ? parsedValor : 0;
+  const parsedValor = parseDecimalPtBr(valorStr);
+  const parsedManualRate = parseDecimalPtBr(manualRateStr);
+  const validValor = parsedValor !== undefined && parsedValor >= 0 ? parsedValor : 0;
   const activeManualRate =
-    useManualRate && Number.isFinite(parsedManualRate) && parsedManualRate > 0
+    useManualRate && parsedManualRate !== undefined && parsedManualRate > 0
       ? parsedManualRate
       : undefined;
 
@@ -144,11 +146,11 @@ export function ExpenseModal({
       toast.error('Informe a descrição da despesa.');
       return;
     }
-    if (!Number.isFinite(parsedValor) || parsedValor < 0) {
+    if (parsedValor === undefined || parsedValor < 0) {
       toast.error('Informe um valor válido.');
       return;
     }
-    if (moeda !== 'BRL' && useManualRate && (!Number.isFinite(parsedManualRate) || parsedManualRate <= 0)) {
+    if (moeda !== 'BRL' && useManualRate && (parsedManualRate === undefined || parsedManualRate <= 0)) {
       toast.error('Informe uma taxa de câmbio manual maior que zero.');
       return;
     }
@@ -196,32 +198,19 @@ export function ExpenseModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-expense-title"
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={
+        confirmPayMode
+          ? 'Confirmar pagamento (valor real)'
+          : isEditing
+            ? 'Editar despesa'
+            : 'Nova despesa'
+      }
+      size="xl"
     >
-      <div className="atlas-card max-h-[92vh] w-full max-w-xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="modal-expense-title" className="font-serif text-xl font-semibold">
-            {confirmPayMode
-              ? 'Confirmar pagamento (valor real)'
-              : isEditing
-                ? 'Editar despesa'
-                : 'Nova despesa'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <label className="block">
             <SectionLabel className="mb-1">Descrição *</SectionLabel>
             <input
@@ -357,6 +346,15 @@ export function ExpenseModal({
                   />
                 </label>
               )}
+
+              {previewConversion.semTaxa && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)]"
+                >
+                  Atenção: não há cotação disponível para {moeda}. Sem taxa, o valor será estimado em 1:1 — atualize as cotações ou informe uma taxa manual.
+                </p>
+              )}
             </div>
           )}
 
@@ -425,7 +423,6 @@ export function ExpenseModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

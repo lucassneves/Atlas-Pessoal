@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { BookOpen, ExternalLink, MapPin, Pencil, Plus, Search, Star, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
 import { db } from '@/db/database';
 import {
   MEMORY_CATEGORIES,
@@ -17,6 +16,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SectionLabel } from '@/components/ui/SectionLabel';
+import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import type { Memory } from '@/types/models';
 import { cn } from '@/utils/cn';
 import { formatShortDate } from '@/utils/format';
@@ -138,17 +138,13 @@ export function DiaryPage() {
     return Array.from(map.values());
   }, [filteredMemories, groupBy, tripById]);
 
+  const runUndoableDelete = useUndoableDelete();
+
   const handleDelete = async (mem: Memory) => {
-    const snapshot = await deleteMemory(mem.id);
-    if (!snapshot) return;
-    toast(`Memória "${mem.titulo}" excluída.`, {
-      duration: 8000,
-      action: {
-        label: 'Desfazer',
-        onClick: () => {
-          void restoreMemory(snapshot);
-        },
-      },
+    await runUndoableDelete({
+      remove: () => deleteMemory(mem.id),
+      restore: restoreMemory,
+      deletedMessage: `Memória "${mem.titulo}" excluída.`,
     });
   };
 

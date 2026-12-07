@@ -111,7 +111,7 @@ export const travelDocInputSchema = z
     ultimos4: z
       .string()
       .trim()
-      .max(4, 'Informe no máximo os 4 últimos caracteres.')
+      .regex(/^[A-Za-z0-9]{0,4}$/, 'Informe no máximo 4 letras ou números.')
       .optional(),
     emissao: z.string().trim().optional(),
     validade: z.string().trim().optional(),
@@ -164,8 +164,8 @@ async function syncDocumentExpense(
   const expenseStatus: Expense['status'] = doc.situacao === 'obtido' ? 'pago' : 'previsto';
   const expenseDate = doc.emissao || doc.dataConsulta || now.slice(0, 10);
 
-  if (linked.length > 0) {
-    const primary = linked[0];
+  const primary = linked[0];
+  if (primary) {
     await database.expenses.update(primary.id, {
       tripId: doc.tripId,
       descricao: doc.descricao,
@@ -304,11 +304,12 @@ export function parseApprovalLeadDays(text?: string): number | null {
     normalized,
   );
   if (!match) return null;
+  const [, rawNum, unit] = match;
+  if (!rawNum || !unit) return null;
 
-  const num = Number(match[1].replace(',', '.'));
+  const num = Number(rawNum.replace(',', '.'));
   if (!Number.isFinite(num) || num <= 0) return null;
 
-  const unit = match[2];
   if (unit.startsWith('h')) return Math.max(1, Math.ceil(num / 24));
   if (unit.startsWith('semana')) return Math.ceil(num * 7);
   if (unit.startsWith('mês') || unit.startsWith('mes')) return Math.ceil(num * 30);

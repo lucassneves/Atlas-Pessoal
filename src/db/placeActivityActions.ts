@@ -372,25 +372,28 @@ export interface DeletedPlaceSnapshot {
   place: Place;
   linkedActivity?: Activity;
   draftExpenses: Expense[];
+  unlinkedRealExpenseIds?: string[];
 }
 
 export async function deletePlace(
   id: string,
   database: AtlasPessoalDB = db,
 ): Promise<DeletedPlaceSnapshot | null> {
-  const existing = await database.places.get(id);
-  if (!existing) return null;
-
-  const linkedActivity = existing.activityId
-    ? await database.activities.get(existing.activityId)
-    : undefined;
-  const expenses = await database.expenses.where('origemPlaceId').equals(id).toArray();
-  const draftExpenses = expenses.filter((e) => e.status === 'previsto');
-
-  await database.transaction(
+  return database.transaction(
     'rw',
     [database.places, database.activities, database.expenses],
     async () => {
+      const existing = await database.places.get(id);
+      if (!existing) return null;
+
+      const linkedActivity = existing.activityId
+        ? await database.activities.get(existing.activityId)
+        : undefined;
+      const expenses = await database.expenses.where('origemPlaceId').equals(id).toArray();
+      const draftExpenses = expenses.filter((e) => e.status === 'previsto');
+      const realExpenses = expenses.filter((e) => e.status !== 'previsto');
+      const unlinkedRealExpenseIds = realExpenses.map((e) => e.id);
+
       await database.places.delete(id);
       if (linkedActivity) {
         await database.activities.delete(linkedActivity.id);
@@ -398,10 +401,13 @@ export async function deletePlace(
       if (draftExpenses.length > 0) {
         await database.expenses.bulkDelete(draftExpenses.map((e) => e.id));
       }
+      for (const realExp of realExpenses) {
+        await database.expenses.update(realExp.id, { origemPlaceId: undefined });
+      }
+
+      return { place: existing, linkedActivity, draftExpenses, unlinkedRealExpenseIds };
     },
   );
-
-  return { place: existing, linkedActivity, draftExpenses };
 }
 
 export async function restorePlace(
@@ -418,6 +424,9 @@ export async function restorePlace(
       }
       if (snapshot.draftExpenses.length > 0) {
         await database.expenses.bulkPut(snapshot.draftExpenses);
+      }
+      for (const expId of snapshot.unlinkedRealExpenseIds ?? []) {
+        await database.expenses.update(expId, { origemPlaceId: snapshot.place.id });
       }
     },
   );
@@ -441,8 +450,9 @@ export async function setHomeLocation(
     });
 
     const homePlaces = await database.places.filter((p) => Boolean(p.isCasa)).toArray();
-    if (homePlaces.length > 0) {
-      await database.places.update(homePlaces[0].id, {
+    const firstHome = homePlaces[0];
+    if (firstHome) {
+      await database.places.update(firstHome.id, {
         nome: `Minha casa (${cleanName})`,
         lat: roundedLat,
         lon: roundedLon,

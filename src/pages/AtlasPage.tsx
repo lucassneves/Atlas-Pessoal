@@ -175,7 +175,7 @@ export function AtlasPage() {
       setSelectedSubdivisionId(null);
       return;
     }
-    const parentIso2 = subId.split('-')[0];
+    const parentIso2 = subId.split('-')[0] ?? null;
     setSelectedCountryIso2(parentIso2);
     setSelectedSubdivisionId(subId);
   };

@@ -1,3 +1,4 @@
+import { createEvents, type DateArray, type EventAttributes, type HeaderAttributes } from 'ics';
 import { DateTime } from 'luxon';
 import { EXPENSE_STATUS_LABELS, type ExpenseStatus } from '@/db/financeActions';
 import type {
@@ -62,24 +63,20 @@ export function buildExpensesCsv(
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
-function escapeIcsText(text: string): string {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\;')
-    .replace(/,/g, '\\,')
-    .replace(/\r?\n/g, '\\n');
-}
-
-function formatIcsUtc(iso: string, zone = 'utc'): string | null {
+function toUtcDateArray(iso: string, zone = 'utc'): DateArray | null {
   const dt = DateTime.fromISO(iso, { zone }).toUTC();
   if (!dt.isValid) return null;
-  return dt.toFormat("yyyyMMdd'T'HHmmss'Z'");
+  return [dt.year, dt.month, dt.day, dt.hour, dt.minute];
 }
 
-function formatIcsDateOnly(isoDate: string): string | null {
+function toDateOnlyArray(isoDate: string): DateArray | null {
   const dt = DateTime.fromISO(isoDate.slice(0, 10), { zone: 'utc' });
   if (!dt.isValid) return null;
-  return dt.toFormat('yyyyMMdd');
+  return [dt.year, dt.month, dt.day];
+}
+
+function toLocalDateTimeArray(dt: DateTime): DateArray {
+  return [dt.year, dt.month, dt.day, dt.hour, dt.minute];
 }
 
 export function buildTripIcs(
@@ -90,70 +87,61 @@ export function buildTripIcs(
   cities: City[],
 ): string {
   const cityById = new Map(cities.map((c) => [c.id, c.nome]));
-  const dtStamp = DateTime.utc().toFormat("yyyyMMdd'T'HHmmss'Z'");
-  const lines: string[] = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//Atlas Pessoal//Planejador de Viagens//PT-BR',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
-    `X-WR-CALNAME:${escapeIcsText(trip.nome)}`,
-  ];
+  const events: EventAttributes[] = [];
 
-  // 1. Transportes com fuso horário
+  // 1. Transportes com fuso horário convertidos para UTC
   for (const leg of transportLegs) {
     if (leg.situacao === 'cancelada') continue;
-    const dtStart = formatIcsUtc(leg.partidaISO, leg.origem.tz);
-    const dtEnd = formatIcsUtc(leg.chegadaISO, leg.destino.tz);
-    if (!dtStart || !dtEnd) continue;
+    const start = toUtcDateArray(leg.partidaISO, leg.origem.tz);
+    const end = toUtcDateArray(leg.chegadaISO, leg.destino.tz);
+    if (!start || !end) continue;
 
-    const summary = `${leg.companhia} ${leg.numero} — ${leg.origem.iata ?? leg.origem.nome} -> ${leg.destino.iata ?? leg.destino.nome}`.trim();
+    const title = `${leg.companhia} ${leg.numero} — ${leg.origem.iata ?? leg.origem.nome} -> ${leg.destino.iata ?? leg.destino.nome}`.trim();
     const descParts = [
       `Origem: ${leg.origem.nome} (${leg.origem.tz})`,
       `Destino: ${leg.destino.nome} (${leg.destino.tz})`,
       leg.localizador ? `Localizador: ${leg.localizador}` : '',
     ].filter(Boolean);
 
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:${leg.id}@atlaspessoal.local`,
-      `DTSTAMP:${dtStamp}`,
-      `DTSTART:${dtStart}`,
-      `DTEND:${dtEnd}`,
-      `SUMMARY:${escapeIcsText(summary)}`,
-      `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
-      'END:VEVENT',
-    );
+    events.push({
+      uid: `${leg.id}@atlaspessoal.local`,
+      start,
+      startInputType: 'utc',
+      startOutputType: 'utc',
+      end,
+      endInputType: 'utc',
+      endOutputType: 'utc',
+      title,
+      description: descParts.join('\n'),
+    });
   }
 
   // 2. Hospedagens (Check-in e Check-out)
   for (const lodging of lodgings) {
     if (lodging.situacao === 'cancelada') continue;
     const cityName = lodging.cityId ? cityById.get(lodging.cityId) : undefined;
-    const checkInDate = formatIcsDateOnly(lodging.checkIn);
-    const checkOutDate = formatIcsDateOnly(lodging.checkOut);
+    const checkInDate = toDateOnlyArray(lodging.checkIn);
+    const checkOutDate = toDateOnlyArray(lodging.checkOut);
     if (!checkInDate || !checkOutDate) continue;
 
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:${lodging.id}-checkin@atlaspessoal.local`,
-      `DTSTAMP:${dtStamp}`,
-      `DTSTART;VALUE=DATE:${checkInDate}`,
-      `SUMMARY:${escapeIcsText(`Check-in · ${lodging.nome}`)}`,
-      `LOCATION:${escapeIcsText(lodging.endereco || cityName || '')}`,
-      lodging.codigo ? `DESCRIPTION:${escapeIcsText(`Reserva: ${lodging.codigo}`)}` : '',
-      'END:VEVENT',
-    );
+    const location = lodging.endereco || cityName || undefined;
 
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:${lodging.id}-checkout@atlaspessoal.local`,
-      `DTSTAMP:${dtStamp}`,
-      `DTSTART;VALUE=DATE:${checkOutDate}`,
-      `SUMMARY:${escapeIcsText(`Check-out · ${lodging.nome}`)}`,
-      `LOCATION:${escapeIcsText(lodging.endereco || cityName || '')}`,
-      'END:VEVENT',
-    );
+    events.push({
+      uid: `${lodging.id}-checkin@atlaspessoal.local`,
+      start: checkInDate,
+      duration: { days: 1 },
+      title: `Check-in · ${lodging.nome}`,
+      location,
+      description: lodging.codigo ? `Reserva: ${lodging.codigo}` : undefined,
+    });
+
+    events.push({
+      uid: `${lodging.id}-checkout@atlaspessoal.local`,
+      start: checkOutDate,
+      duration: { days: 1 },
+      title: `Check-out · ${lodging.nome}`,
+      location,
+    });
   }
 
   // 3. Atividades com data definida
@@ -164,37 +152,59 @@ export function buildTripIcs(
     if (act.inicio) {
       const startDt = DateTime.fromISO(`${act.data}T${act.inicio}`);
       if (!startDt.isValid) continue;
-      const endDt = act.fim
+      const rawEndDt = act.fim
         ? DateTime.fromISO(`${act.data}T${act.fim}`)
         : startDt.plus({ minutes: act.duracaoMin ?? 60 });
+      const endDt = rawEndDt.isValid && rawEndDt > startDt ? rawEndDt : startDt.plus({ hours: 1 });
 
-      lines.push(
-        'BEGIN:VEVENT',
-        `UID:${act.id}@atlaspessoal.local`,
-        `DTSTAMP:${dtStamp}`,
-        `DTSTART:${startDt.toFormat("yyyyMMdd'T'HHmmss")}`,
-        `DTEND:${(endDt.isValid ? endDt : startDt.plus({ hours: 1 })).toFormat("yyyyMMdd'T'HHmmss")}`,
-        `SUMMARY:${escapeIcsText(act.titulo)}`,
-        cityName ? `LOCATION:${escapeIcsText(cityName)}` : '',
-        'END:VEVENT',
-      );
+      events.push({
+        uid: `${act.id}@atlaspessoal.local`,
+        start: toLocalDateTimeArray(startDt),
+        startInputType: 'local',
+        startOutputType: 'local',
+        end: toLocalDateTimeArray(endDt),
+        endInputType: 'local',
+        endOutputType: 'local',
+        title: act.titulo,
+        location: cityName,
+      });
     } else {
-      const dateOnly = formatIcsDateOnly(act.data);
+      const dateOnly = toDateOnlyArray(act.data);
       if (!dateOnly) continue;
-      lines.push(
-        'BEGIN:VEVENT',
-        `UID:${act.id}@atlaspessoal.local`,
-        `DTSTAMP:${dtStamp}`,
-        `DTSTART;VALUE=DATE:${dateOnly}`,
-        `SUMMARY:${escapeIcsText(act.titulo)}`,
-        cityName ? `LOCATION:${escapeIcsText(cityName)}` : '',
-        'END:VEVENT',
-      );
+      events.push({
+        uid: `${act.id}@atlaspessoal.local`,
+        start: dateOnly,
+        duration: { days: 1 },
+        title: act.titulo,
+        location: cityName,
+      });
     }
   }
 
-  lines.push('END:VCALENDAR');
-  return lines.filter(Boolean).join('\r\n');
+  const headerAttributes: HeaderAttributes = {
+    productId: '-//Atlas Pessoal//Planejador de Viagens//PT-BR',
+    method: 'PUBLISH',
+    calName: trip.nome,
+  };
+
+  if (events.length === 0) {
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'CALSCALE:GREGORIAN',
+      `PRODID:${headerAttributes.productId}`,
+      'METHOD:PUBLISH',
+      `X-WR-CALNAME:${trip.nome.replace(/[\r\n,;\\]/g, ' ')}`,
+      'END:VCALENDAR',
+    ].join('\r\n');
+  }
+
+  const result = createEvents(events, headerAttributes);
+  if (result.error || !result.value) {
+    throw result.error ?? new Error('Falha ao gerar arquivo iCalendar (.ics).');
+  }
+
+  return result.value;
 }
 
 export function downloadTextFile(content: string, filename: string, mimeType: string): void {

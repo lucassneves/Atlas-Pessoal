@@ -69,7 +69,7 @@ function buildWorldFeatures(): WorldCountryFeature[] {
       iso2 = countries.numericToAlpha2(padded) ?? null;
     }
     if (!iso2 && fallbackName in SPECIAL_NAME_TO_ISO2) {
-      iso2 = SPECIAL_NAME_TO_ISO2[fallbackName];
+      iso2 = SPECIAL_NAME_TO_ISO2[fallbackName] ?? null;
     }
 
     return {
@@ -319,13 +319,18 @@ export function getCountryCentroid(iso2: string): GeoCoords | null {
   const matching = WORLD_COUNTRY_FEATURES.filter((f) => f.iso2 === iso2);
   if (matching.length === 0) return null;
 
-  let mainFeature = matching[0].feature;
+  const first = matching[0];
+  if (!first) return null;
+
+  let mainFeature = first.feature;
   let largestArea = geoArea(mainFeature);
   for (let i = 1; i < matching.length; i += 1) {
-    const area = geoArea(matching[i].feature);
+    const candidate = matching[i];
+    if (!candidate) continue;
+    const area = geoArea(candidate.feature);
     if (area > largestArea) {
       largestArea = area;
-      mainFeature = matching[i].feature;
+      mainFeature = candidate.feature;
     }
   }
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Info, Pencil, Plus, Trash2, WifiOff, X } from 'lucide-react';
+import { Info, Pencil, Plus, Trash2, WifiOff } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   PRACTICAL_INFO_CATEGORIES,
@@ -12,6 +12,7 @@ import {
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { City, Country, PracticalInfo, Trip, TripDestination } from '@/types/models';
 import { formatShortDate } from '@/utils/format';
@@ -233,29 +234,13 @@ export function TripPracticalInfoTab({
         </div>
       )}
 
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-practical-title"
-        >
-          <div className="atlas-card max-h-[90vh] w-full max-w-lg overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 id="modal-practical-title" className="font-serif text-xl font-semibold">
-                {editing ? 'Editar informação prática' : 'Nova informação prática'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Fechar"
-                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Editar informação prática' : 'Nova informação prática'}
+        size="lg"
+      >
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
                   <SectionLabel className="mb-1">Categoria</SectionLabel>
@@ -343,9 +328,7 @@ export function TripPracticalInfoTab({
                 <Button type="submit">Salvar registro</Button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
     </Card>
   );
 }

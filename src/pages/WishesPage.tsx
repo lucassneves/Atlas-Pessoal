@@ -11,7 +11,6 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { db } from '@/db/database';
 import {
   WISH_PRIORITY_BADGE,
@@ -28,6 +27,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { WishModal } from '@/components/wishes/WishModal';
+import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import type { Wish } from '@/types/models';
 import { cn } from '@/utils/cn';
 import { convertMoneyToBRL } from '@/utils/currency';
@@ -106,19 +106,17 @@ export function WishesPage() {
     );
   };
 
+  const runUndoableDelete = useUndoableDelete();
+
   const handleDelete = async (wish: Wish) => {
-    const snapshot = await deleteWish(wish.id);
-    if (!snapshot) return;
-    setSelectedCompareIds((prev) => prev.filter((id) => id !== wish.id));
-    toast(`Desejo "${wish.titulo}" removido.`, {
-      duration: 8000,
-      action: {
-        label: 'Desfazer',
-        onClick: () => {
-          void restoreWish(snapshot);
-        },
-      },
+    const deleted = await runUndoableDelete({
+      remove: () => deleteWish(wish.id),
+      restore: restoreWish,
+      deletedMessage: `Desejo "${wish.titulo}" removido.`,
     });
+    if (deleted) {
+      setSelectedCompareIds((prev) => prev.filter((id) => id !== wish.id));
+    }
   };
 
   return (

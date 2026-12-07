@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { getExpenseCategories, saveBudgetLine } from '@/db/financeActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { BudgetLine, City, Settings } from '@/types/models';
+import { parseDecimalPtBr } from '@/utils/parseDecimal';
 
 interface BudgetLineModalProps {
   open: boolean;
@@ -56,14 +57,14 @@ export function BudgetLineModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const orcado = Number(orcadoStr.trim().replace(',', '.'));
-    const reserva = reservaStr.trim() ? Number(reservaStr.trim().replace(',', '.')) : undefined;
+    const orcado = parseDecimalPtBr(orcadoStr);
+    const reserva = reservaStr.trim() ? parseDecimalPtBr(reservaStr) : undefined;
 
-    if (!Number.isFinite(orcado) || orcado < 0) {
+    if (orcado === undefined || orcado < 0) {
       toast.error('Informe um valor orçado válido em BRL.');
       return;
     }
-    if (reserva !== undefined && (!Number.isFinite(reserva) || reserva < 0)) {
+    if (reservaStr.trim() && (reserva === undefined || reserva < 0)) {
       toast.error('Valor de reserva inválido.');
       return;
     }
@@ -88,28 +89,8 @@ export function BudgetLineModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-budget-line-title"
-    >
-      <div className="atlas-card w-full max-w-md bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 id="modal-budget-line-title" className="font-serif text-xl font-semibold">
-            {line ? 'Editar linha de orçamento' : 'Nova linha de orçamento'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+    <Modal open={open} onClose={onClose} title={line ? 'Editar linha de orçamento' : 'Nova linha de orçamento'} size="md">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <label className="block">
             <SectionLabel className="mb-1">Categoria *</SectionLabel>
             <select
@@ -176,7 +157,6 @@ export function BudgetLineModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

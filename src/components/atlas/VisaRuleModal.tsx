@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { updateCountryVisaRule } from '@/db/atlasActions';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { Country } from '@/types/models';
 
@@ -84,28 +85,8 @@ export function VisaRuleModal({ open, country, onClose }: VisaRuleModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-visa-title"
-    >
-      <div className="atlas-card max-h-[90vh] w-full max-w-lg overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 id="modal-visa-title" className="font-serif text-xl font-semibold">
-            Visto e entrada — {country.nome}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela"
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <p className="mb-4 rounded-xl border border-[var(--border-card)] bg-[var(--bg-subtle)] p-3 text-xs text-[var(--text-secondary)]">
+    <Modal open={open} onClose={onClose} title={`Visto e entrada — ${country.nome}`} size="lg">
+      <p className="mb-4 rounded-xl border border-[var(--border-card)] bg-[var(--bg-subtle)] p-3 text-xs text-[var(--text-secondary)]">
           Para passaporte brasileiro. O app não preenche nem presume essas regras: confira sempre no
           Portal Consular do Itamaraty e no site oficial do país.
         </p>
@@ -239,7 +220,6 @@ export function VisaRuleModal({ open, country, onClose }: VisaRuleModalProps) {
             <Button type="submit">Salvar regra</Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

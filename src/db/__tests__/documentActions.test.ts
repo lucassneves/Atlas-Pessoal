@@ -89,13 +89,13 @@ describe('documentActions (Privacidade, Despesa vinculada, Undo e Prazos)', () =
 
     let linked = (await testDb.expenses.toArray()).filter((e) => e.origemDocId === doc.id);
     expect(linked).toHaveLength(1);
-    expect(linked[0].status).toBe('previsto');
-    expect(linked[0].categoria).toBe('Documentos');
-    expect(linked[0].valorBRL).toBeCloseTo(140.41, 1);
+    expect(linked[0]?.status).toBe('previsto');
+    expect(linked[0]?.categoria).toBe('Documentos');
+    expect(linked[0]?.valorBRL).toBeCloseTo(140.41, 1);
 
     await updateTravelDocStatus(doc.id, 'obtido', testDb);
     linked = (await testDb.expenses.toArray()).filter((e) => e.origemDocId === doc.id);
-    expect(linked[0].status).toBe('pago');
+    expect(linked[0]?.status).toBe('pago');
 
     // Agora testamos exclusão + restauração com documento com despesa prevista
     const draftDoc = await saveTravelDoc(

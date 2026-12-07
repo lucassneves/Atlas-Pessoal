@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MapPin, Search, X } from 'lucide-react';
+import { MapPin, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   BOOKING_STATUS_LABELS,
@@ -10,6 +10,7 @@ import {
 } from '@/db/bookingActions';
 import { searchPlacesOnline, type GeocodingResult } from '@/services/geocoding';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { SectionLabel } from '@/components/ui/SectionLabel';
 import type { BookingStatus, City, Lodging } from '@/types/models';
 import { cn } from '@/utils/cn';
@@ -227,31 +228,14 @@ export function LodgingFormModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-lodging-title"
+    <Modal
+      open={open}
+      onClose={onClose}
+      subtitle={<SectionLabel>Hospedagem da viagem</SectionLabel>}
+      title={isEditing ? 'Editar hospedagem' : 'Nova hospedagem'}
+      size="2xl"
     >
-      <div className="atlas-card max-h-[92vh] w-full max-w-2xl overflow-y-auto bg-[var(--bg-card-solid)] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <SectionLabel>Hospedagem da viagem</SectionLabel>
-            <h2 id="modal-lodging-title" className="font-serif text-xl font-semibold">
-              {isEditing ? 'Editar hospedagem' : 'Nova hospedagem'}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <label className="block sm:col-span-2">
               <SectionLabel className="mb-1">Nome da hospedagem *</SectionLabel>
@@ -581,7 +565,6 @@ export function LodgingFormModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

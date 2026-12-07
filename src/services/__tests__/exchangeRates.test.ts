@@ -45,8 +45,8 @@ describe('exchangeRates (open.er-api.com + cache diário)', () => {
 
     expect(first.updated).toBe(true);
     expect(first.fromCache).toBe(false);
-    expect(first.rateCache.USD.taxaBRL).toBeCloseTo(5.7, 2);
-    expect(first.rateCache.EUR.taxaBRL).toBeCloseTo(6.2, 2);
+    expect(first.rateCache.USD?.taxaBRL).toBeCloseTo(5.7, 2);
+    expect(first.rateCache.EUR?.taxaBRL).toBeCloseTo(6.2, 2);
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
     // Segunda chamada no mesmo dia usa cache sem chamar fetch
@@ -74,7 +74,7 @@ describe('exchangeRates (open.er-api.com + cache diário)', () => {
 
     expect(res.updated).toBe(false);
     expect(res.fromCache).toBe(true);
-    expect(res.rateCache.USD.taxaBRL).toBeCloseTo(5.6164, 4);
+    expect(res.rateCache.USD?.taxaBRL).toBeCloseTo(5.6164, 4);
     expect(res.error).toContain('Network offline');
   });
 });

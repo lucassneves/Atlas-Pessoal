@@ -147,7 +147,7 @@ describe('financeActions e currency utils', () => {
     expect(tripSummary.estimatedBRL).toBeCloseTo(133.74, 2);
     expect(tripSummary.tripDays).toBe(11);
     expect(tripSummary.participantsCount).toBe(2);
-    expect(tripSummary.byCity[0].label).toBe('Quito');
+    expect(tripSummary.byCity[0]?.label).toBe('Quito');
     expect(tripSummary.categoryComparison.find((c) => c.categoria === 'Ingressos')?.orcado).toBe(250);
 
     const globalSummary = computeGlobalFinanceSummary(
