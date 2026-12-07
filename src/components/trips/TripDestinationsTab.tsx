@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { COUNTRY_STATUS_META, promoteCitiesToVisited } from '@/db/atlasActions';
 import {
   deleteTripDestination,
   reorderTripDestination,
@@ -8,13 +9,15 @@ import {
 } from '@/db/tripActions';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { DestinationModal } from '@/components/trips/DestinationModal';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import type { City, Country, TripDestination } from '@/types/models';
+import type { City, Country, TripDestination, TripStatus } from '@/types/models';
 import { formatPeriodWithoutDuration } from '@/utils/format';
 
 interface TripDestinationsTabProps {
   tripId: string;
+  tripStatus?: TripStatus;
   destinations: TripDestination[];
   cities: City[];
   countries: Country[];
@@ -22,6 +25,7 @@ interface TripDestinationsTabProps {
 
 export function TripDestinationsTab({
   tripId,
+  tripStatus,
   destinations,
   cities,
   countries,
@@ -40,6 +44,27 @@ export function TripDestinationsTab({
     for (const c of countries) map.set(c.iso2, c);
     return map;
   }, [countries]);
+
+  const unsyncedCompletedCities = useMemo(() => {
+    if (tripStatus !== 'concluida') return [];
+    return destinations
+      .map((d) => cityById.get(d.cityId))
+      .filter(
+        (c): c is City =>
+          Boolean(c) && (c!.status === 'nao_visitado' || c!.status === 'desejo'),
+      );
+  }, [tripStatus, destinations, cityById]);
+
+  const handleSyncCities = async () => {
+    const count = await promoteCitiesToVisited(destinations.map((d) => d.cityId));
+    if (count > 0) {
+      toast.success(
+        `${count} ${count === 1 ? 'cidade marcada como visitada' : 'cidades marcadas como visitadas'} no atlas.`,
+      );
+    } else {
+      toast.info('Todas as cidades desta viagem já estão atualizadas no atlas.');
+    }
+  };
 
   const handleDelete = async (dest: TripDestination) => {
     const cityName = cityById.get(dest.cityId)?.nome ?? 'Destino';
@@ -81,6 +106,24 @@ export function TripDestinationsTab({
         </Button>
       </div>
 
+      {unsyncedCompletedCities.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[var(--primary)]/30 bg-[var(--bg-subtle)] px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[var(--text-secondary)]">
+            <strong className="text-[var(--text-primary)]">
+              {unsyncedCompletedCities.length}{' '}
+              {unsyncedCompletedCities.length === 1
+                ? 'cidade desta viagem concluída ainda não está marcada'
+                : 'cidades desta viagem concluída ainda não estão marcadas'}
+            </strong>{' '}
+            como visitada no seu atlas.
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void handleSyncCities()}>
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Sincronizar cidades no atlas
+          </Button>
+        </div>
+      )}
+
       {destinations.length === 0 ? (
         <EmptyState
           icon={<MapPin className="h-5 w-5" />}
@@ -119,10 +162,23 @@ export function TripDestinationsTab({
                       {dest.ordem}
                     </span>
                     <div className="min-w-0">
-                      <p className="font-serif text-base font-semibold text-[var(--text-primary)]">
-                        {city?.nome ?? dest.cityId}
-                        {country ? `, ${country.nome}` : ''}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-serif text-base font-semibold text-[var(--text-primary)]">
+                          {city?.nome ?? dest.cityId}
+                          {country ? `, ${country.nome}` : ''}
+                        </p>
+                        {city && city.status !== 'nao_visitado' && (
+                          <Badge
+                            variant={
+                              city.status === 'visitado' || city.status === 'explorado'
+                                ? 'done'
+                                : 'reserved'
+                            }
+                          >
+                            {COUNTRY_STATUS_META[city.status].shortLabel}
+                          </Badge>
+                        )}
+                      </div>
                       <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                         {dest.inicio && dest.fim
                           ? `${formatPeriodWithoutDuration(dest.inicio, dest.fim)}${nightsLabel}`

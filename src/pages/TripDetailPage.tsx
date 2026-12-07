@@ -169,8 +169,19 @@ export function TripDetailPage() {
 
   const handleStatusChange = async (nextStatus: TripStatus) => {
     try {
-      const { unvisitedCountries } = await updateTripStatus(trip.id, nextStatus);
-      toast.success(`Status alterado para "${TRIP_STATUS_META[nextStatus].label}".`);
+      const { unvisitedCountries, promotedCitiesCount } = await updateTripStatus(
+        trip.id,
+        nextStatus,
+      );
+      const cityNote =
+        promotedCitiesCount > 0
+          ? ` ${promotedCitiesCount} ${
+              promotedCitiesCount === 1
+                ? 'cidade marcada como visitada'
+                : 'cidades marcadas como visitadas'
+            } no atlas.`
+          : '';
+      toast.success(`Status alterado para "${TRIP_STATUS_META[nextStatus].label}".${cityNote}`);
       if (nextStatus === 'concluida' && unvisitedCountries.length > 0) {
         setSuggestedCountries(unvisitedCountries);
       } else {
@@ -358,6 +369,7 @@ export function TripDetailPage() {
       {aba === 'destinos' && (
         <TripDestinationsTab
           tripId={trip.id}
+          tripStatus={trip.status}
           destinations={destinations}
           cities={cities}
           countries={countries}

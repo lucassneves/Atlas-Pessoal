@@ -3,6 +3,9 @@ import { createDatabase, type AtlasPessoalDB } from '@/db/database';
 import {
   addCountryWish,
   createCity,
+  promoteCitiesToVisited,
+  syncVisitedCitiesFromCompletedTripsAndPlaces,
+  updateCityStatus,
   updateCountryStatus,
   updateCountryVisaRule,
   updateSubdivisionStatus,
@@ -91,5 +94,58 @@ describe('atlasActions (CRUD e Desfazer)', () => {
       testDb,
     );
     expect((await testDb.wishes.get(wish.id))?.titulo).toBe('Cerejeiras em Kyoto');
+  });
+
+  it('atualiza status de cidade manualmente, promove cidades preservando "explorado" e sincroniza viagens concluídas/locais visitados', async () => {
+    const testDb = await makeSeededDb();
+
+    // Edição manual de status da cidade
+    const manualRes = await updateCityStatus('city-cdmx', 'desejo', testDb);
+    expect(manualRes).toEqual({ previousStatus: 'desejo', cityName: 'Cidade do México' });
+    await updateCityStatus('city-cdmx', 'visitado', testDb);
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('visitado');
+
+    // promoteCitiesToVisited preserva 'explorado' (city-rio) e promove 'nao_visitado'/'desejo'
+    const c1 = await createCity(
+      { countryIso2: 'BR', nome: 'Foz do Iguaçu', tipo: 'Cidade', status: 'nao_visitado' },
+      testDb,
+    );
+    const c2 = await createCity(
+      { countryIso2: 'BR', nome: 'Gramado', tipo: 'Cidade', status: 'desejo' },
+      testDb,
+    );
+    const promoted = await promoteCitiesToVisited(['city-rio', c1.id, c2.id], testDb);
+    expect(promoted).toBe(2);
+    expect((await testDb.cities.get('city-rio'))?.status).toBe('explorado');
+    expect((await testDb.cities.get(c1.id))?.status).toBe('visitado');
+    expect((await testDb.cities.get(c2.id))?.status).toBe('visitado');
+
+    // Rebaixando manualmente uma cidade e usando syncVisitedCitiesFromCompletedTripsAndPlaces
+    await updateCityStatus('city-cdmx', 'desejo', testDb);
+    await testDb.trips.update('trip-mexico', { status: 'concluida' });
+    const c3 = await createCity(
+      { countryIso2: 'BR', nome: 'Bonito', tipo: 'Cidade', status: 'nao_visitado' },
+      testDb,
+    );
+    await testDb.places.add({
+      id: 'place-bonito-visitado',
+      nome: 'Gruta do Lago Azul',
+      lat: -21.14,
+      lon: -56.59,
+      countryIso2: 'BR',
+      cityId: c3.id,
+      categoria: 'parque_natureza',
+      situacao: 'visitado',
+      prioridade: 'imperdivel',
+      diasFecha: [],
+      links: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    const syncedCount = await syncVisitedCitiesFromCompletedTripsAndPlaces(testDb);
+    expect(syncedCount).toBe(2);
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('visitado');
+    expect((await testDb.cities.get(c3.id))?.status).toBe('visitado');
   });
 });

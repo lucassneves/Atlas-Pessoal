@@ -22,14 +22,22 @@ import {
 } from '@/db/routeLineActions';
 import { downloadTextFile } from '@/services/exportService';
 import { reverseGeocodePoint, type GeocodingResult } from '@/services/geocoding';
+import {
+  OSM_POI_MIN_ZOOM,
+  fetchOsmPoisInBounds,
+  type MapBounds,
+  type OsmMapPoi,
+} from '@/services/overpassPoi';
 import { useUndoableDelete } from '@/hooks/useUndoableDelete';
 import {
   ExploreMapCanvas,
+  type EmptyMapClickPayload,
   type MapCameraTarget,
   type MapPitchCommand,
 } from '@/components/map/ExploreMapCanvas';
 import { PlaceFormModal } from '@/components/places/PlaceFormModal';
 import { PlacePinBadge } from '@/components/places/PlacePinBadge';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { SectionLabel } from '@/components/ui/SectionLabel';
@@ -41,7 +49,7 @@ import { useExploreData } from '@/pages/explore/hooks/useExploreData';
 import { usePlaceFilters } from '@/pages/explore/hooks/usePlaceFilters';
 import { usePlaceSearch } from '@/pages/explore/hooks/usePlaceSearch';
 import type { ActivePointDraft } from '@/pages/explore/types';
-import type { Place, RouteLine } from '@/types/models';
+import type { Place, PlaceCategory, RouteLine } from '@/types/models';
 import { cn } from '@/utils/cn';
 
 export function ExploreMapPage() {
@@ -104,6 +112,10 @@ export function ExploreMapPage() {
   const [baseMode, setBaseMode] = useState<'mapa' | 'satelite'>('mapa');
   const [showMyCountries, setShowMyCountries] = useState(true);
   const [showPlaces, setShowPlaces] = useState(true);
+  const [showOsmPois, setShowOsmPois] = useState(false);
+  const [loadingOsmPois, setLoadingOsmPois] = useState(false);
+  const [osmPois, setOsmPois] = useState<OsmMapPoi[]>([]);
+  const [mapViewport, setMapViewport] = useState<{ bounds: MapBounds; zoom: number } | null>(null);
   const [showRoutes, setShowRoutes] = useState(true);
   const [showTerrain, setShowTerrain] = useState(true);
   const [show3dBuildings, setShow3dBuildings] = useState(true);
@@ -138,6 +150,9 @@ export function ExploreMapPage() {
     countryIso2?: string;
     cityName?: string;
     name?: string;
+    category?: PlaceCategory;
+    horarioGeral?: string;
+    link?: string;
     tripId?: string;
   }>({ open: false });
 
@@ -146,6 +161,56 @@ export function ExploreMapPage() {
       reverseAbortRef.current?.abort();
     };
   }, []);
+
+  // Carregamento sob demanda de POIs públicos (OpenStreetMap / Overpass)
+  useEffect(() => {
+    if (!showOsmPois || !mapViewport || mapViewport.zoom < OSM_POI_MIN_ZOOM) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setLoadingOsmPois(true);
+      void fetchOsmPoisInBounds(mapViewport.bounds, mapViewport.zoom, {
+        signal: controller.signal,
+      })
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setOsmPois(items);
+          }
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          toast.info('Não foi possível carregar os pontos do OpenStreetMap nesta área.');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoadingOsmPois(false);
+          }
+        });
+    }, 550);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showOsmPois, mapViewport]);
+
+  const visibleOsmPois = useMemo(() => {
+    if (
+      !showOsmPois ||
+      !mapViewport ||
+      mapViewport.zoom < OSM_POI_MIN_ZOOM ||
+      osmPois.length === 0
+    ) {
+      return [];
+    }
+    const saved = places.filter((p) => !p.isCasa);
+    return osmPois.filter(
+      (poi) =>
+        !saved.some((p) => Math.hypot(p.lat - poi.lat, p.lon - poi.lon) < 0.0004),
+    );
+  }, [showOsmPois, mapViewport, osmPois, places]);
 
   // Sincronizar query params iniciais (?placeId, ?lat&lon&label, ?pais, ?tripId) uma única vez por URL
   useEffect(() => {
@@ -259,6 +324,10 @@ export function ExploreMapPage() {
       countryIso2: res.countryIso2,
       countryName: res.subtitulo,
       cityName: res.city ?? res.nome,
+      typeLabel: res.typeLabel,
+      suggestedCategory: res.suggestedCategory,
+      openingHours: res.openingHours,
+      website: res.website,
     });
     setCameraTarget({
       nonce: nextNonce(),
@@ -269,10 +338,51 @@ export function ExploreMapPage() {
     });
   };
 
-  const handleMapClickEmpty = async (coords: { lat: number; lon: number }) => {
+  const enrichDraftWithReverseGeocode = async (lat: number, lon: number) => {
+    reverseAbortRef.current?.abort();
+    const controller = new AbortController();
+    reverseAbortRef.current = controller;
+
+    try {
+      const rev = await reverseGeocodePoint(lat, lon, { signal: controller.signal });
+      if (rev && !controller.signal.aborted) {
+        setEmptyPointDraft((prev) =>
+          prev && prev.lat === lat && prev.lon === lon
+            ? {
+                ...prev,
+                title: prev.title || rev.name,
+                typeLabel: prev.typeLabel || rev.typeLabel,
+                suggestedCategory: prev.suggestedCategory || rev.suggestedCategory,
+                countryIso2: prev.countryIso2 || rev.countryIso2,
+                countryName: prev.countryName || rev.countryName,
+                cityName: prev.cityName || rev.city,
+              }
+            : prev,
+        );
+      }
+    } catch {
+      // Falha silenciosa offline na geocodificação reversa
+    }
+  };
+
+  const handleSelectOsmPoi = (poi: OsmMapPoi) => {
+    setSelectedPlaceId(null);
+    setEmptyPointDraft({
+      lat: poi.lat,
+      lon: poi.lon,
+      title: poi.nome,
+      typeLabel: poi.typeLabel,
+      suggestedCategory: poi.suggestedCategory,
+      openingHours: poi.openingHours,
+      website: poi.website,
+    });
+    void enrichDraftWithReverseGeocode(poi.lat, poi.lon);
+  };
+
+  const handleMapClickEmpty = async (payload: EmptyMapClickPayload) => {
     if (movingPlaceId) {
       try {
-        await movePlaceCoordinates(movingPlaceId, coords.lat, coords.lon);
+        await movePlaceCoordinates(movingPlaceId, payload.lat, payload.lon);
         toast.success('Pin movido para a nova posição.');
         setSelectedPlaceId(movingPlaceId);
         setMovingPlaceId(null);
@@ -283,29 +393,15 @@ export function ExploreMapPage() {
     }
 
     setSelectedPlaceId(null);
-    setEmptyPointDraft({ lat: coords.lat, lon: coords.lon });
+    setEmptyPointDraft({
+      lat: payload.lat,
+      lon: payload.lon,
+      title: payload.title,
+      typeLabel: payload.typeLabel,
+      suggestedCategory: payload.suggestedCategory,
+    });
 
-    reverseAbortRef.current?.abort();
-    const controller = new AbortController();
-    reverseAbortRef.current = controller;
-
-    try {
-      const rev = await reverseGeocodePoint(coords.lat, coords.lon, { signal: controller.signal });
-      if (rev && !controller.signal.aborted) {
-        setEmptyPointDraft((prev) =>
-          prev && prev.lat === coords.lat && prev.lon === coords.lon
-            ? {
-                ...prev,
-                countryIso2: rev.countryIso2,
-                countryName: rev.countryName,
-                cityName: rev.city,
-              }
-            : prev,
-        );
-      }
-    } catch {
-      // Falha silenciosa offline na geocodificação reversa
-    }
+    await enrichDraftWithReverseGeocode(payload.lat, payload.lon);
   };
 
   const handleSaveAsHome = async (draft: ActivePointDraft) => {
@@ -463,6 +559,7 @@ export function ExploreMapPage() {
             baseMode={baseMode}
             showMyCountries={showMyCountries}
             showPlaces={showPlaces}
+            showOsmPois={showOsmPois}
             showRoutes={showRoutes}
             showTerrain={showTerrain}
             show3dBuildings={show3dBuildings}
@@ -471,6 +568,7 @@ export function ExploreMapPage() {
             subdivisions={subdivisions}
             cities={cities}
             places={filteredPlaces}
+            osmPois={visibleOsmPois}
             routeLines={visibleRouteLines}
             homeCoords={homeCoords}
             cameraTarget={cameraTarget}
@@ -479,12 +577,17 @@ export function ExploreMapPage() {
             drawingRoute={drawingRoute}
             drawingColor={draftRouteColor}
             selectedPinCoords={selectedPinCoords}
-            onMapClickEmpty={(coords) => void handleMapClickEmpty(coords)}
+            onMapClickEmpty={(payload) => void handleMapClickEmpty(payload)}
             onSelectPlace={(id) => {
               if (drawingRoute) return;
               setEmptyPointDraft(null);
               setSelectedPlaceId(id);
             }}
+            onSelectOsmPoi={(poi) => {
+              if (drawingRoute) return;
+              handleSelectOsmPoi(poi);
+            }}
+            onViewportChange={setMapViewport}
             onProjectedPopupPointChange={setPopupScreenPos}
             onDraftRouteCoordsChange={setDraftRouteCoords}
           />
@@ -496,6 +599,20 @@ export function ExploreMapPage() {
             onToggleMyCountries={() => setShowMyCountries((v) => !v)}
             showPlaces={showPlaces}
             onTogglePlaces={() => setShowPlaces((v) => !v)}
+            showOsmPois={showOsmPois}
+            loadingOsmPois={loadingOsmPois}
+            onToggleOsmPois={() => {
+              const next = !showOsmPois;
+              setShowOsmPois(next);
+              if (!next) {
+                setOsmPois([]);
+                setLoadingOsmPois(false);
+              } else if (mapViewport && mapViewport.zoom < OSM_POI_MIN_ZOOM) {
+                toast.info(
+                  'Aproxime o mapa (zoom cidade/região) para exibir os pontos turísticos do OpenStreetMap.',
+                );
+              }
+            }}
             showTerrain={showTerrain}
             onToggleTerrain={() => setShowTerrain((v) => !v)}
             view3dEnabled={view3dEnabled}
@@ -715,6 +832,9 @@ export function ExploreMapPage() {
                 countryIso2: draft.countryIso2,
                 cityName: draft.cityName,
                 name: draft.title,
+                category: draft.suggestedCategory,
+                horarioGeral: draft.openingHours,
+                link: draft.website,
                 tripId: tripFilter || undefined,
               })
             }
@@ -779,10 +899,17 @@ export function ExploreMapPage() {
                       className="flex w-full items-start gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-subtle)] cursor-pointer"
                     >
                       <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--primary)]" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <p className="font-semibold text-[var(--text-primary)] truncate">
-                          {res.nome}
-                        </p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="font-semibold text-[var(--text-primary)] truncate">
+                            {res.nome}
+                          </p>
+                          {res.typeLabel && (
+                            <Badge variant="neutral" className="shrink-0">
+                              {res.typeLabel}
+                            </Badge>
+                          )}
+                        </div>
                         <p className="text-[11px] text-[var(--text-muted)] truncate">
                           {res.subtitulo}
                         </p>
@@ -899,6 +1026,9 @@ export function ExploreMapPage() {
         initialCountryIso2={placeModalState.countryIso2}
         initialCityName={placeModalState.cityName}
         initialName={placeModalState.name}
+        initialCategory={placeModalState.category}
+        initialHorarioGeral={placeModalState.horarioGeral}
+        initialLink={placeModalState.link}
         initialTripId={placeModalState.tripId}
         existingGroups={availableGroups}
         countries={countries}

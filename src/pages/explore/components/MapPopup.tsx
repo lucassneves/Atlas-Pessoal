@@ -41,7 +41,9 @@ function EmptyPointPopup({
     <div className="space-y-2.5">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <SectionLabel>{draft.title ? 'Local encontrado' : 'Ponto no mapa'}</SectionLabel>
+          <SectionLabel>
+            {draft.typeLabel || (draft.title ? 'Local encontrado' : 'Ponto no mapa')}
+          </SectionLabel>
           <h3 className="mt-0.5 font-serif text-base font-semibold text-[var(--text-primary)]">
             {draft.title || draft.cityName || draft.countryName || 'Coordenada selecionada'}
           </h3>
@@ -59,6 +61,30 @@ function EmptyPointPopup({
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
+
+      {(draft.openingHours || draft.website) && (
+        <div className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+          {draft.openingHours && (
+            <p className="inline-flex items-center gap-1">
+              <Clock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+              <span className="break-words">{draft.openingHours}</span>
+            </p>
+          )}
+          {draft.website && (
+            <div>
+              <a
+                href={draft.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex max-w-full items-center gap-1 text-[var(--primary)] hover:underline"
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{draft.website}</span>
+              </a>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" onClick={onMarkPin}>

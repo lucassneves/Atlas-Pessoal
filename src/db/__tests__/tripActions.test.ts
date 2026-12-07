@@ -81,17 +81,38 @@ describe('tripActions (CRUD, destinos sem duplicação e regra de status)', () =
     expect(await testDb.cities.count()).toBe(initialCitiesCount + 1);
   });
 
-  it('nunca altera Country.status ao concluir viagem, apenas retorna sugestão', async () => {
+  it('nunca altera Country.status ao concluir viagem, mas marca cidades dos destinos como visitadas (preservando explorado)', async () => {
     const testDb = await makeSeededDb();
 
     const beforeCountry = await testDb.countries.get('MX');
     expect(beforeCountry?.status).toBe('desejo');
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('desejo');
 
-    const { unvisitedCountries } = await updateTripStatus('trip-mexico', 'concluida', testDb);
+    // Adicionar Rio de Janeiro (já 'explorado') também como destino para garantir que não rebaixa
+    await addTripDestination({ tripId: 'trip-mexico', cityId: 'city-rio' }, testDb);
+
+    // Enquanto em planejamento, não deve promover a cidade
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('desejo');
+
+    const { unvisitedCountries, promotedCitiesCount } = await updateTripStatus(
+      'trip-mexico',
+      'concluida',
+      testDb,
+    );
 
     const afterCountry = await testDb.countries.get('MX');
     expect(afterCountry?.status).toBe('desejo');
     expect(unvisitedCountries.map((c) => c.iso2)).toContain('MX');
+    expect(promotedCitiesCount).toBe(1);
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('visitado');
+    expect((await testDb.cities.get('city-rio'))?.status).toBe('explorado');
+
+    // Adicionar novo destino a uma viagem já concluída também marca a cidade como visitada
+    const destNew = await addTripDestination(
+      { tripId: 'trip-mexico', newCity: { countryIso2: 'MX', nome: 'Oaxaca' } },
+      testDb,
+    );
+    expect((await testDb.cities.get(destNew.cityId))?.status).toBe('visitado');
   });
 
   it('reaproveita cidade existente sem duplicar, reordena ↑↓ e suporta Desfazer na exclusão', async () => {

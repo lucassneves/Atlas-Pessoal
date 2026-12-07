@@ -44,6 +44,9 @@ interface PlaceFormModalProps {
   initialCountryIso2?: string;
   initialCityName?: string;
   initialName?: string;
+  initialCategory?: PlaceCategory;
+  initialHorarioGeral?: string;
+  initialLink?: string;
   initialTripId?: string;
   existingGroups?: string[];
   countries: Country[];
@@ -64,6 +67,9 @@ export function PlaceFormModal({
   initialCountryIso2,
   initialCityName,
   initialName,
+  initialCategory,
+  initialHorarioGeral,
+  initialLink,
   initialTripId,
   existingGroups = [],
   countries,
@@ -199,14 +205,14 @@ export function PlaceFormModal({
     setCityId(matchingCity?.id ?? '');
     setCityName(matchingCity?.nome ?? initialCityName ?? '');
     setNome(initialName ?? '');
-    setCategoria('atracao');
+    setCategoria(initialCategory ?? 'atracao');
     setSituacao('quero_conhecer');
     setPrioridade('opcional');
     setTripId(initialTripId ?? '');
     setItineraryDate('__none__');
     setCostStr('');
     setCostCurrency('USD');
-    setHorarioGeral('');
+    setHorarioGeral(initialHorarioGeral ?? '');
     setDiasFecha([]);
     setFechaFeriados(false);
     setSameHoursEveryDay(true);
@@ -216,7 +222,7 @@ export function PlaceFormModal({
     setPinColor('');
     setPinIcon('');
     setObservacoes('');
-    setLinksText('');
+    setLinksText(initialLink ?? '');
   }, [
     open,
     place,
@@ -224,6 +230,9 @@ export function PlaceFormModal({
     initialCountryIso2,
     initialCityName,
     initialName,
+    initialCategory,
+    initialHorarioGeral,
+    initialLink,
     initialTripId,
     cities,
     activities,
@@ -259,6 +268,15 @@ export function PlaceFormModal({
     }
     if (!nome.trim()) {
       setNome(res.nome);
+    }
+    if (res.suggestedCategory) {
+      setCategoria(res.suggestedCategory);
+    }
+    if (res.openingHours && !horarioGeral.trim()) {
+      setHorarioGeral(res.openingHours);
+    }
+    if (res.website && !linksText.trim()) {
+      setLinksText(res.website);
     }
     setDestResults([]);
   };

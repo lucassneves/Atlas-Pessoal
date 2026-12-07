@@ -158,6 +158,7 @@ export async function savePlace(
 
       // Resolver cidade sem duplicar
       let resolvedCityId = parsed.cityId || undefined;
+      const isPlaceVisited = parsed.situacao === 'visitado';
       if (!resolvedCityId && parsed.cityName) {
         const cleanCity = parsed.cityName.trim();
         const existingCities = await database.cities
@@ -176,13 +177,26 @@ export async function savePlace(
             countryIso2: parsed.countryIso2,
             nome: cleanCity,
             tipo: 'Cidade',
-            status: 'nao_visitado',
+            status: isPlaceVisited ? 'visitado' : 'nao_visitado',
             lat: parsed.lat,
             lon: parsed.lon,
             createdAt: now,
             updatedAt: now,
           });
           resolvedCityId = newCityId;
+        }
+      }
+
+      if (isPlaceVisited && resolvedCityId) {
+        const linkedCity = await database.cities.get(resolvedCityId);
+        if (
+          linkedCity &&
+          (linkedCity.status === 'nao_visitado' || linkedCity.status === 'desejo')
+        ) {
+          await database.cities.update(resolvedCityId, {
+            status: 'visitado',
+            updatedAt: now,
+          });
         }
       }
 

@@ -18,78 +18,84 @@ describe('geocoding service (Photon, Nominatim fallback, LRU cache, dedup e Abor
     __clearGeocodingCachesForTest();
   });
 
-  it('usa osm_type+osm_id no Photon e evita colisões de ID', async () => {
+  it('consulta Photon e Nominatim em conjunto, prioriza atrações naturais (ex.: Cataratas do Iguaçu) e usa cache LRU', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('photon.komoot.io')) {
         return jsonResponse({
           features: [
             {
-              geometry: { coordinates: [2.3522, 48.8566] },
-              properties: {
-                osm_type: 'N',
-                osm_id: 1001,
-                name: 'Louvre Node',
-                city: 'Paris',
-                country: 'France',
-                countrycode: 'fr',
-              },
-            },
-            {
-              geometry: { coordinates: [2.3599, 48.8611] },
+              geometry: { coordinates: [-54.4851, -25.5961] },
               properties: {
                 osm_type: 'W',
-                osm_id: 1001,
-                name: 'Louvre Way',
-                city: 'Paris',
-                country: 'France',
-                countrycode: 'fr',
+                osm_id: 201,
+                osm_key: 'aeroway',
+                osm_value: 'aerodrome',
+                name: 'Aeroporto Internacional de Foz do Iguaçu / Cataratas',
+                city: 'Foz do Iguaçu',
+                country: 'Brasil',
+                countrycode: 'br',
               },
             },
             {
-              geometry: { coordinates: [2.2945, 48.8584] },
-              properties: {
-                osm_type: 'R',
-                osm_id: 2002,
-                name: 'Torre Eiffel',
-                city: 'Paris',
-                country: 'France',
-                countrycode: 'fr',
-              },
-            },
-            {
-              geometry: { coordinates: [2.3499, 48.853] },
+              geometry: { coordinates: [-54.44, -25.68] },
               properties: {
                 osm_type: 'W',
-                osm_id: 3003,
-                name: 'Notre-Dame',
-                city: 'Paris',
-                country: 'France',
-                countrycode: 'fr',
+                osm_id: 202,
+                osm_key: 'highway',
+                osm_value: 'secondary',
+                name: 'Rodovia das Cataratas',
+                city: 'Foz do Iguaçu',
+                country: 'Brasil',
+                countrycode: 'br',
               },
             },
           ],
         });
       }
-      throw new Error('Nominatim não deve ser chamado com >= 4 resultados do Photon');
+      return jsonResponse([
+        {
+          osm_type: 'relation',
+          osm_id: 9901,
+          category: 'waterway',
+          type: 'waterfall',
+          name: 'Cataratas do Iguaçu',
+          lat: '-25.69526',
+          lon: '-54.43667',
+          namedetails: { 'name:pt': 'Cataratas do Iguaçu' },
+          extratags: {
+            opening_hours: 'Mo-Su 09:00-16:00',
+            website: 'https://cataratasdoiguacu.com.br',
+          },
+          address: {
+            city: 'Foz do Iguaçu',
+            state: 'Paraná',
+            country: 'Brasil',
+            country_code: 'br',
+          },
+        },
+      ]);
     });
 
     vi.stubGlobal('fetch', fetchMock);
 
-    const results = await searchPlacesOnline('Paris');
-    expect(results).toHaveLength(4);
-    expect(results[0]?.id).toBe('ph-N-1001');
-    expect(results[1]?.id).toBe('ph-W-1001');
-    expect(results[0]?.countryIso2).toBe('FR');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const results = await searchPlacesOnline('Cataratas do Iguaçu');
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results[0]?.id).toBe('nom-relation-9901');
+    expect(results[0]?.nome).toBe('Cataratas do Iguaçu');
+    expect(results[0]?.typeLabel).toBe('Cachoeira');
+    expect(results[0]?.suggestedCategory).toBe('parque_natureza');
+    expect(results[0]?.openingHours).toBe('Mo-Su 09:00-16:00');
+    expect(results[0]?.website).toBe('https://cataratasdoiguacu.com.br');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // Segunda busca igual usa cache em memória sem chamar fetch novamente
-    const cached = await searchPlacesOnline('  paris  ');
-    expect(cached).toHaveLength(4);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const cached = await searchPlacesOnline('  cataratas do iguaçu  ');
+    expect(cached[0]?.id).toBe('nom-relation-9901');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('faz fallback para Nominatim quando Photon falha e deduplica pontos próximos (< ~100 m)', async () => {
+  it('combina Photon e Nominatim e deduplica pontos próximos (< ~150 m) preferindo Nominatim', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('photon.komoot.io')) {
@@ -113,7 +119,7 @@ describe('geocoding service (Photon, Nominatim fallback, LRU cache, dedup e Abor
         {
           osm_type: 'relation',
           osm_id: 55,
-          name: 'Plaza Grande Duplicada',
+          name: 'Plaza Grande Nominatim',
           lat: '-0.2202',
           lon: '-78.5125',
           address: { city: 'Quito', country: 'Ecuador', country_code: 'ec' },
@@ -132,8 +138,8 @@ describe('geocoding service (Photon, Nominatim fallback, LRU cache, dedup e Abor
     vi.stubGlobal('fetch', fetchMock);
 
     const results = await searchPlacesOnline('Quito');
-    expect(results.map((r) => r.id)).toEqual(['ph-N-55', 'nom-way-99']);
-    expect(results[1]?.source).toBe('nominatim');
+    expect(results.map((r) => r.id)).toEqual(['nom-relation-55', 'nom-way-99']);
+    expect(results[0]?.source).toBe('nominatim');
   });
 
   it('faz fallback total para Nominatim em erro de rede no Photon e usa cache na geocodificação reversa', async () => {
@@ -144,6 +150,9 @@ describe('geocoding service (Photon, Nominatim fallback, LRU cache, dedup e Abor
       }
       if (url.includes('/reverse?')) {
         return jsonResponse({
+          name: 'Miradouro de Santa Luzia',
+          category: 'tourism',
+          type: 'viewpoint',
           display_name: 'Lisboa, Portugal',
           address: { municipality: 'Lisboa', country: 'Portugal', country_code: 'pt' },
         });
@@ -176,6 +185,9 @@ describe('geocoding service (Photon, Nominatim fallback, LRU cache, dedup e Abor
       countryName: 'Portugal',
       city: 'Lisboa',
       displayName: 'Lisboa, Portugal',
+      name: 'Miradouro de Santa Luzia',
+      typeLabel: 'Mirante',
+      suggestedCategory: 'mirante',
     });
     expect(rev2).toEqual(rev1);
     expect(fetchMock).toHaveBeenCalledTimes(1);

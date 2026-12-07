@@ -114,6 +114,81 @@ export async function updateSubdivisionStatus(
   };
 }
 
+export async function updateCityStatus(
+  id: string,
+  nextStatus: CountryStatus,
+  database: AtlasPessoalDB = db,
+): Promise<{ previousStatus: CountryStatus; cityName: string } | null> {
+  const existing = await database.cities.get(id);
+  if (!existing) return null;
+
+  await database.cities.update(id, {
+    status: nextStatus,
+    updatedAt: new Date().toISOString(),
+  });
+
+  return {
+    previousStatus: existing.status,
+    cityName: existing.nome,
+  };
+}
+
+export async function promoteCitiesToVisited(
+  cityIds: string[],
+  database: AtlasPessoalDB = db,
+  now = new Date().toISOString(),
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(cityIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  return database.transaction('rw', [database.cities], async () => {
+    const cities = await database.cities.bulkGet(uniqueIds);
+    const toPromote = cities.filter(
+      (city): city is City =>
+        Boolean(city) && (city!.status === 'nao_visitado' || city!.status === 'desejo'),
+    );
+    if (toPromote.length === 0) return 0;
+
+    await Promise.all(
+      toPromote.map((city) =>
+        database.cities.update(city.id, {
+          status: 'visitado',
+          updatedAt: now,
+        }),
+      ),
+    );
+    return toPromote.length;
+  });
+}
+
+export async function syncVisitedCitiesFromCompletedTripsAndPlaces(
+  database: AtlasPessoalDB = db,
+): Promise<number> {
+  const [trips, destinations, places] = await Promise.all([
+    database.trips.toArray(),
+    database.tripDestinations.toArray(),
+    database.places.toArray(),
+  ]);
+
+  const completedTripIds = new Set(
+    trips.filter((t) => t.status === 'concluida').map((t) => t.id),
+  );
+  const cityIds: string[] = [];
+
+  for (const dest of destinations) {
+    if (completedTripIds.has(dest.tripId)) {
+      cityIds.push(dest.cityId);
+    }
+  }
+  for (const place of places) {
+    if (!place.isCasa && place.situacao === 'visitado' && place.cityId) {
+      cityIds.push(place.cityId);
+    }
+  }
+
+  return promoteCitiesToVisited(cityIds, database);
+}
+
 export async function updateCountryVisaRule(
   iso2: string,
   visaRule: VisaRule | undefined,

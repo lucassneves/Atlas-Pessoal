@@ -1,5 +1,6 @@
 import { DateTime } from 'luxon';
 import { z } from 'zod';
+import { promoteCitiesToVisited } from '@/db/atlasActions';
 import { db, type AtlasPessoalDB } from '@/db/database';
 import type { City, Country, Trip, TripDestination, TripStatus } from '@/types/models';
 
@@ -110,6 +111,14 @@ export async function updateTrip(
   };
 
   await database.trips.put(updated);
+  if (updated.status === 'concluida') {
+    const dests = await database.tripDestinations.where('tripId').equals(id).toArray();
+    await promoteCitiesToVisited(
+      dests.map((d) => d.cityId),
+      database,
+      now,
+    );
+  }
   return updated;
 }
 
@@ -117,24 +126,27 @@ export async function updateTripStatus(
   id: string,
   nextStatus: TripStatus,
   database: AtlasPessoalDB = db,
-): Promise<{ unvisitedCountries: Country[] }> {
+): Promise<{ unvisitedCountries: Country[]; promotedCitiesCount: number }> {
+  const now = new Date().toISOString();
   await database.trips.update(id, {
     status: nextStatus,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   });
 
   if (nextStatus !== 'concluida') {
-    return { unvisitedCountries: [] };
+    return { unvisitedCountries: [], promotedCitiesCount: 0 };
   }
 
   // Regra 1: concluir viagem NUNCA marca país como visitado automaticamente; apenas sugere
   const dests = await database.tripDestinations.where('tripId').equals(id).toArray();
   const cityIds = Array.from(new Set(dests.map((d) => d.cityId)));
-  if (cityIds.length === 0) return { unvisitedCountries: [] };
+  if (cityIds.length === 0) return { unvisitedCountries: [], promotedCitiesCount: 0 };
+
+  const promotedCitiesCount = await promoteCitiesToVisited(cityIds, database, now);
 
   const cities = (await database.cities.bulkGet(cityIds)).filter((c): c is City => Boolean(c));
   const countryIso2s = Array.from(new Set(cities.map((c) => c.countryIso2)));
-  if (countryIso2s.length === 0) return { unvisitedCountries: [] };
+  if (countryIso2s.length === 0) return { unvisitedCountries: [], promotedCitiesCount };
 
   const countries = (await database.countries.bulkGet(countryIso2s)).filter(
     (c): c is Country => Boolean(c),
@@ -143,7 +155,7 @@ export async function updateTripStatus(
     (c) => c.status !== 'visitado' && c.status !== 'explorado',
   );
 
-  return { unvisitedCountries };
+  return { unvisitedCountries, promotedCitiesCount };
 }
 
 export async function updateTripNotes(
@@ -257,6 +269,8 @@ export async function addTripDestination(
     'rw',
     [database.cities, database.tripDestinations, database.trips],
     async () => {
+      const trip = await database.trips.get(input.tripId);
+      const isCompletedTrip = trip?.status === 'concluida';
       let resolvedCityId = input.cityId;
 
       if (!resolvedCityId && input.newCity) {
@@ -281,7 +295,7 @@ export async function addTripDestination(
             countryIso2: input.newCity.countryIso2,
             nome: cleanName,
             tipo: input.newCity.tipo?.trim() || 'Cidade',
-            status: 'nao_visitado',
+            status: isCompletedTrip ? 'visitado' : 'nao_visitado',
             lat: input.newCity.lat,
             lon: input.newCity.lon,
             createdAt: now,
@@ -294,6 +308,19 @@ export async function addTripDestination(
 
       if (!resolvedCityId) {
         throw new Error('Selecione ou cadastre uma cidade para o destino.');
+      }
+
+      if (isCompletedTrip) {
+        const linkedCity = await database.cities.get(resolvedCityId);
+        if (
+          linkedCity &&
+          (linkedCity.status === 'nao_visitado' || linkedCity.status === 'desejo')
+        ) {
+          await database.cities.update(resolvedCityId, {
+            status: 'visitado',
+            updatedAt: now,
+          });
+        }
       }
 
       const existingDests = await database.tripDestinations
@@ -358,6 +385,10 @@ export async function updateTripDestination(
 
   await database.tripDestinations.put(updated);
   await database.trips.update(existing.tripId, { updatedAt: now });
+  const trip = await database.trips.get(existing.tripId);
+  if (trip?.status === 'concluida') {
+    await promoteCitiesToVisited([updated.cityId], database, now);
+  }
   return updated;
 }
 

@@ -16,6 +16,7 @@ import {
   COUNTRY_STATUS_META,
   COUNTRY_STATUS_ORDER,
   addCountryWish,
+  updateCityStatus,
   updateCountryStatus,
   updateSubdivisionStatus,
 } from '@/db/atlasActions';
@@ -179,6 +180,22 @@ export function AtlasSidePanel({
     });
   };
 
+  const handleCityStatusChange = async (city: City, next: CountryStatus) => {
+    if (city.status === next) return;
+    const res = await updateCityStatus(city.id, next);
+    if (!res) return;
+
+    toast(`${res.cityName}: ${COUNTRY_STATUS_META[next].toastSuffix}.`, {
+      duration: 8000,
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          void updateCityStatus(city.id, res.previousStatus);
+        },
+      },
+    });
+  };
+
   // Visão: Detalhe da subdivisão (estado BR ou nação UK)
   if (selectedSubdivision && countryForSubdivision) {
     const subCities = cities.filter((c) => c.subdivisionId === selectedSubdivision.id);
@@ -241,10 +258,23 @@ export function AtlasSidePanel({
               {subCities.map((city) => (
                 <li
                   key={city.id}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
                 >
-                  <span className="font-medium text-[var(--text-primary)]">{city.nome}</span>
-                  <Badge>{COUNTRY_STATUS_META[city.status].shortLabel}</Badge>
+                  <span className="font-medium text-[var(--text-primary)] truncate">
+                    {city.nome}
+                  </span>
+                  <select
+                    aria-label={`Status de ${city.nome}`}
+                    value={city.status}
+                    onChange={(e) => void handleCityStatusChange(city, e.target.value as CountryStatus)}
+                    className="rounded-lg border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-2 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {COUNTRY_STATUS_ORDER.map((status) => (
+                      <option key={status} value={status}>
+                        {COUNTRY_STATUS_META[status].shortLabel}
+                      </option>
+                    ))}
+                  </select>
                 </li>
               ))}
             </ul>
@@ -449,12 +479,23 @@ export function AtlasSidePanel({
               {countryCities.map((city) => (
                 <li
                   key={city.id}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
                 >
-                  <span className="font-medium text-[var(--text-primary)]">{city.nome}</span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {COUNTRY_STATUS_META[city.status].shortLabel}
+                  <span className="font-medium text-[var(--text-primary)] truncate">
+                    {city.nome}
                   </span>
+                  <select
+                    aria-label={`Status de ${city.nome}`}
+                    value={city.status}
+                    onChange={(e) => void handleCityStatusChange(city, e.target.value as CountryStatus)}
+                    className="rounded-lg border border-[var(--border-card)] bg-[var(--bg-card-solid)] px-2 py-1 text-[11px] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {COUNTRY_STATUS_ORDER.map((status) => (
+                      <option key={status} value={status}>
+                        {COUNTRY_STATUS_META[status].shortLabel}
+                      </option>
+                    ))}
+                  </select>
                 </li>
               ))}
             </ul>

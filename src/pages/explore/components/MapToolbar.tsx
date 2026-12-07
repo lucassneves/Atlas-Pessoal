@@ -36,6 +36,9 @@ interface MapToolbarProps {
   onToggleMyCountries: () => void;
   showPlaces: boolean;
   onTogglePlaces: () => void;
+  showOsmPois?: boolean;
+  loadingOsmPois?: boolean;
+  onToggleOsmPois?: () => void;
   showTerrain: boolean;
   onToggleTerrain: () => void;
   view3dEnabled: boolean;
@@ -64,6 +67,9 @@ export function MapToolbar({
   onToggleMyCountries,
   showPlaces,
   onTogglePlaces,
+  showOsmPois = false,
+  loadingOsmPois = false,
+  onToggleOsmPois,
   showTerrain,
   onToggleTerrain,
   view3dEnabled,
@@ -124,6 +130,13 @@ export function MapToolbar({
 
       <MapTogglePill active={showMyCountries} label="Meus países" onClick={onToggleMyCountries} />
       <MapTogglePill active={showPlaces} label="Atrações" onClick={onTogglePlaces} />
+      {onToggleOsmPois && (
+        <MapTogglePill
+          active={showOsmPois}
+          label={loadingOsmPois ? 'Carregando POIs…' : 'Pontos OSM'}
+          onClick={onToggleOsmPois}
+        />
+      )}
       <MapTogglePill active={showTerrain} label="Relevo" onClick={onToggleTerrain} />
       <MapTogglePill active={view3dEnabled} label="Vista 3D" onClick={onToggleView3d} />
       <MapTogglePill active={legendOpen} label="Legenda" onClick={onToggleLegend} />

@@ -1,3 +1,6 @@
+import type { PlaceCategory } from '@/types/models';
+import { classifyOsmTags, normalizeSearchTerm } from '@/utils/osmPoiMapping';
+
 export interface GeocodingResult {
   id: string;
   nome: string;
@@ -7,6 +10,10 @@ export interface GeocodingResult {
   lat: number;
   lon: number;
   source: 'photon' | 'nominatim';
+  typeLabel?: string;
+  suggestedCategory?: PlaceCategory;
+  openingHours?: string;
+  website?: string;
 }
 
 export interface ReverseGeocodeInfo {
@@ -14,6 +21,9 @@ export interface ReverseGeocodeInfo {
   countryName?: string;
   city?: string;
   displayName?: string;
+  name?: string;
+  typeLabel?: string;
+  suggestedCategory?: PlaceCategory;
 }
 
 export interface GeocodingOptions {
@@ -143,6 +153,38 @@ function awaitWithExternalAbort<T>(promise: Promise<T>, signal?: AbortSignal): P
   });
 }
 
+interface RankedGeocodingResult {
+  result: GeocodingResult;
+  score: number;
+}
+
+function scoreGeocodingResult(
+  result: GeocodingResult,
+  normalizedQuery: string,
+  priorityBoost: number,
+): number {
+  const normName = normalizeSearchTerm(result.nome);
+  let score = priorityBoost;
+
+  if (normName === normalizedQuery) {
+    score += 45;
+  } else if (normName.startsWith(normalizedQuery)) {
+    score += 28;
+  } else if (normName.includes(normalizedQuery)) {
+    score += 18;
+  } else {
+    const queryWords = normalizedQuery.split(/\s+/).filter((w) => w.length >= 3);
+    const matchedWords = queryWords.filter((w) => normName.includes(w)).length;
+    score += matchedWords * 6;
+  }
+
+  if (result.source === 'nominatim') score += 4;
+  if (result.openingHours) score += 2;
+  if (result.website) score += 2;
+
+  return score;
+}
+
 export async function searchPlacesOnline(
   query: string,
   options?: GeocodingOptions,
@@ -164,25 +206,29 @@ export async function searchPlacesOnline(
   }
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const normalizedQuery = normalizeSearchTerm(clean);
 
   const flightPromise = (async (): Promise<GeocodingResult[]> => {
-    const collected: GeocodingResult[] = [];
     let anyProviderSucceeded = false;
 
-    const photonTiming = createTimedSignal(undefined, timeoutMs);
-    try {
-      const photonResp = await fetch(
-        `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=8`,
-        { signal: photonTiming.signal },
-      );
-      if (photonResp.ok) {
+    const fetchPhoton = async (): Promise<RankedGeocodingResult[]> => {
+      const photonTiming = createTimedSignal(undefined, timeoutMs);
+      try {
+        const photonResp = await fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&limit=8`,
+          { signal: photonTiming.signal },
+        );
+        if (!photonResp.ok) return [];
         anyProviderSucceeded = true;
+
         const data = (await photonResp.json()) as {
           features?: Array<{
             geometry?: { coordinates?: [unknown, unknown] };
             properties?: {
               osm_type?: string;
               osm_id?: number;
+              osm_key?: string;
+              osm_value?: string;
               name?: string;
               city?: string;
               state?: string;
@@ -192,6 +238,7 @@ export async function searchPlacesOnline(
           }>;
         };
 
+        const items: RankedGeocodingResult[] = [];
         for (const feat of data.features ?? []) {
           const coords = feat.geometry?.coordinates;
           if (!coords || coords.length < 2) continue;
@@ -207,8 +254,9 @@ export async function searchPlacesOnline(
           const lat = Number(rawLat.toFixed(5));
           const lon = Number(rawLon.toFixed(5));
           const osmKey = p.osm_id !== undefined ? `${p.osm_type ?? 'n'}-${p.osm_id}` : `${lat}-${lon}`;
+          const cls = classifyOsmTags({ osmKey: p.osm_key, osmValue: p.osm_value });
 
-          collected.push({
+          const result: GeocodingResult = {
             id: `ph-${osmKey}`,
             nome,
             subtitulo: subtitulo || p.country || 'OpenStreetMap',
@@ -217,99 +265,155 @@ export async function searchPlacesOnline(
             lat,
             lon,
             source: 'photon',
+            typeLabel: cls.typeLabel !== 'Local' ? cls.typeLabel : undefined,
+            suggestedCategory: cls.suggestedCategory,
+          };
+
+          items.push({
+            result,
+            score: scoreGeocodingResult(result, normalizedQuery, cls.priorityBoost),
           });
         }
+        return items;
+      } catch {
+        return [];
+      } finally {
+        photonTiming.cleanup();
       }
-    } catch {
-      // Segue para Nominatim ou retorna lista parcial offline
-    } finally {
-      photonTiming.cleanup();
-    }
+    };
 
-    if (collected.length < 4) {
+    const fetchNominatim = async (): Promise<RankedGeocodingResult[]> => {
       const nomTiming = createTimedSignal(undefined, timeoutMs);
       try {
         const nomResp = await scheduleNominatim(
           () =>
             fetch(
-              `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&accept-language=pt-BR&limit=6&q=${encodeURIComponent(
+              `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&accept-language=pt-BR&limit=8&q=${encodeURIComponent(
                 clean,
               )}`,
               { signal: nomTiming.signal },
             ),
           nomTiming.signal,
         );
-        if (nomResp.ok) {
-          anyProviderSucceeded = true;
-          const items = (await nomResp.json()) as Array<{
-            place_id?: number;
-            osm_type?: string;
-            osm_id?: number;
-            name?: string;
-            display_name?: string;
-            lat?: string;
-            lon?: string;
-            address?: {
-              city?: string;
-              town?: string;
-              village?: string;
-              state?: string;
-              country?: string;
-              country_code?: string;
-            };
-          }>;
+        if (!nomResp.ok) return [];
+        anyProviderSucceeded = true;
 
-          for (const item of items) {
-            const rawLat = Number(item.lat);
-            const rawLon = Number(item.lon);
-            if (!Number.isFinite(rawLat) || !Number.isFinite(rawLon)) continue;
+        const items = (await nomResp.json()) as Array<{
+          place_id?: number;
+          osm_type?: string;
+          osm_id?: number;
+          category?: string;
+          type?: string;
+          name?: string;
+          display_name?: string;
+          lat?: string;
+          lon?: string;
+          namedetails?: Record<string, string>;
+          extratags?: Record<string, string>;
+          address?: {
+            city?: string;
+            town?: string;
+            village?: string;
+            municipality?: string;
+            state?: string;
+            country?: string;
+            country_code?: string;
+          };
+        }>;
 
-            // Deduplica resultados muito próximos (< ~100 m) já trazidos pelo Photon
-            const alreadyNear = collected.some(
-              (existing) => Math.hypot(existing.lat - rawLat, existing.lon - rawLon) < 0.0015,
-            );
-            if (alreadyNear) continue;
+        const ranked: RankedGeocodingResult[] = [];
+        for (const item of items) {
+          const rawLat = Number(item.lat);
+          const rawLon = Number(item.lon);
+          if (!Number.isFinite(rawLat) || !Number.isFinite(rawLon)) continue;
 
-            const addr = item.address ?? {};
-            const cityName = addr.city || addr.town || addr.village;
-            const nome = item.name || item.display_name?.split(',')[0] || clean;
-            const subtitulo = [
-              cityName && cityName !== nome ? cityName : undefined,
-              addr.state,
-              addr.country,
-            ]
-              .filter(Boolean)
-              .join(', ');
-            const lat = Number(rawLat.toFixed(5));
-            const lon = Number(rawLon.toFixed(5));
-            const idPart =
-              item.osm_type && item.osm_id !== undefined
-                ? `${item.osm_type}-${item.osm_id}`
-                : `${item.place_id ?? `${lat}-${lon}`}`;
+          const addr = item.address ?? {};
+          const cityName = addr.city || addr.town || addr.village || addr.municipality;
+          const nome =
+            item.namedetails?.['name:pt'] ||
+            item.name ||
+            item.display_name?.split(',')[0] ||
+            clean;
+          const subtitulo = [
+            cityName && cityName !== nome ? cityName : undefined,
+            addr.state,
+            addr.country,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const lat = Number(rawLat.toFixed(5));
+          const lon = Number(rawLon.toFixed(5));
+          const idPart =
+            item.osm_type && item.osm_id !== undefined
+              ? `${item.osm_type}-${item.osm_id}`
+              : `${item.place_id ?? `${lat}-${lon}`}`;
 
-            collected.push({
-              id: `nom-${idPart}`,
-              nome,
-              subtitulo: subtitulo || item.display_name || 'OpenStreetMap',
-              countryIso2: addr.country_code ? addr.country_code.toUpperCase() : undefined,
-              city: cityName,
-              lat,
-              lon,
-              source: 'nominatim',
-            });
-          }
+          const cls = classifyOsmTags({
+            category: item.category,
+            type: item.type,
+            rawTags: item.extratags,
+          });
+          const openingHours = item.extratags?.opening_hours?.trim() || undefined;
+          const website =
+            item.extratags?.website?.trim() ||
+            item.extratags?.['contact:website']?.trim() ||
+            undefined;
+
+          const result: GeocodingResult = {
+            id: `nom-${idPart}`,
+            nome,
+            subtitulo: subtitulo || item.display_name || 'OpenStreetMap',
+            countryIso2: addr.country_code ? addr.country_code.toUpperCase() : undefined,
+            city: cityName,
+            lat,
+            lon,
+            source: 'nominatim',
+            typeLabel: cls.typeLabel !== 'Local' ? cls.typeLabel : undefined,
+            suggestedCategory: cls.suggestedCategory,
+            openingHours,
+            website,
+          };
+
+          ranked.push({
+            result,
+            score: scoreGeocodingResult(result, normalizedQuery, cls.priorityBoost),
+          });
         }
+        return ranked;
       } catch {
-        // Sem conexão: retorna o que houver
+        return [];
       } finally {
         nomTiming.cleanup();
       }
+    };
+
+    const [photonSettled, nominatimSettled] = await Promise.allSettled([
+      fetchPhoton(),
+      fetchNominatim(),
+    ]);
+
+    const photonItems = photonSettled.status === 'fulfilled' ? photonSettled.value : [];
+    const nominatimItems = nominatimSettled.status === 'fulfilled' ? nominatimSettled.value : [];
+
+    // Deduplica pontos muito próximos (< ~150 m) mantendo o item de maior pontuação (preferindo Nominatim em empates)
+    const combined = [...nominatimItems, ...photonItems].sort((a, b) => b.score - a.score);
+    const deduped: GeocodingResult[] = [];
+    for (const candidate of combined) {
+      const duplicate = deduped.some(
+        (existing) =>
+          Math.hypot(existing.lat - candidate.result.lat, existing.lon - candidate.result.lon) <
+          0.0015,
+      );
+      if (!duplicate) {
+        deduped.push(candidate.result);
+      }
+      if (deduped.length >= 12) break;
     }
 
     if (anyProviderSucceeded) {
-      setLruCache(searchMemoryCache, cacheKey, collected);
+      setLruCache(searchMemoryCache, cacheKey, deduped);
     }
-    return collected;
+    return deduped;
   })();
 
   inFlightSearch.set(cacheKey, flightPromise);
@@ -344,6 +448,9 @@ export async function reverseGeocodePoint(
     );
     if (!resp.ok) return null;
     const data = (await resp.json()) as {
+      name?: string;
+      category?: string;
+      type?: string;
       display_name?: string;
       address?: {
         city?: string;
@@ -355,11 +462,17 @@ export async function reverseGeocodePoint(
       };
     };
     const addr = data.address ?? {};
+    const cityName = addr.city || addr.town || addr.village || addr.municipality;
+    const cls = classifyOsmTags({ category: data.category, type: data.type });
+    const rawName = data.name?.trim();
     const info: ReverseGeocodeInfo = {
       countryIso2: addr.country_code ? addr.country_code.toUpperCase() : undefined,
       countryName: addr.country,
-      city: addr.city || addr.town || addr.village || addr.municipality,
+      city: cityName,
       displayName: data.display_name,
+      name: rawName && rawName !== cityName ? rawName : undefined,
+      typeLabel: cls.typeLabel !== 'Local' ? cls.typeLabel : undefined,
+      suggestedCategory: cls.suggestedCategory,
     };
     setLruCache(reverseMemoryCache, cacheKey, info);
     return info;

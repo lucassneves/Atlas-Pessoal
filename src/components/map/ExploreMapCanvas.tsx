@@ -9,7 +9,9 @@ import { OPEN_MAP_PROVIDER } from '@/config/mapSources';
 import { parsePinImageId, resolvePlacePinStyle } from '@/config/pinCatalog';
 import { ALL_SUBDIVISION_FEATURES, WORLD_COUNTRY_FEATURES } from '@/data/geo/worldMapData';
 import { deduplicateConsecutiveCoords, parseRouteLineFeature } from '@/db/routeLineActions';
-import type { City, Country, Place, RouteLine, Subdivision } from '@/types/models';
+import type { MapBounds, OsmMapPoi } from '@/services/overpassPoi';
+import type { City, Country, Place, PlaceCategory, RouteLine, Subdivision } from '@/types/models';
+import { classifyOsmTags } from '@/utils/osmPoiMapping';
 import {
   ensurePinImageOnMap,
   registerDefaultPinImages,
@@ -37,10 +39,19 @@ export interface MapPitchCommand {
   pitch: number;
 }
 
+export interface EmptyMapClickPayload {
+  lat: number;
+  lon: number;
+  title?: string;
+  typeLabel?: string;
+  suggestedCategory?: PlaceCategory;
+}
+
 interface ExploreMapCanvasProps {
   baseMode: 'mapa' | 'satelite';
   showMyCountries: boolean;
   showPlaces: boolean;
+  showOsmPois?: boolean;
   showRoutes?: boolean;
   showTerrain: boolean;
   show3dBuildings: boolean;
@@ -49,6 +60,7 @@ interface ExploreMapCanvasProps {
   subdivisions: Subdivision[];
   cities: City[];
   places: Place[];
+  osmPois?: OsmMapPoi[];
   routeLines?: RouteLine[];
   homeCoords: { lat: number; lon: number; nome: string };
   cameraTarget: MapCameraTarget | null;
@@ -57,8 +69,10 @@ interface ExploreMapCanvasProps {
   drawingRoute?: boolean;
   drawingColor?: string;
   selectedPinCoords: { lat: number; lon: number } | null;
-  onMapClickEmpty: (coords: { lat: number; lon: number }) => void;
+  onMapClickEmpty: (payload: EmptyMapClickPayload) => void;
   onSelectPlace: (placeId: string) => void;
+  onSelectOsmPoi?: (poi: OsmMapPoi) => void;
+  onViewportChange?: (viewport: { bounds: MapBounds; zoom: number }) => void;
   onProjectedPopupPointChange?: (pt: { x: number; y: number } | null) => void;
   onDraftRouteCoordsChange?: (coords: [number, number][]) => void;
 }
@@ -138,6 +152,7 @@ export function ExploreMapCanvas({
   baseMode,
   showMyCountries,
   showPlaces,
+  showOsmPois = false,
   showRoutes = true,
   showTerrain,
   show3dBuildings,
@@ -146,6 +161,7 @@ export function ExploreMapCanvas({
   subdivisions,
   cities,
   places,
+  osmPois = [],
   routeLines = [],
   homeCoords,
   cameraTarget,
@@ -156,6 +172,8 @@ export function ExploreMapCanvas({
   selectedPinCoords,
   onMapClickEmpty,
   onSelectPlace,
+  onSelectOsmPoi,
+  onViewportChange,
   onProjectedPopupPointChange,
   onDraftRouteCoordsChange,
 }: ExploreMapCanvasProps) {
@@ -200,6 +218,8 @@ export function ExploreMapCanvas({
   const callbacksRef = useRef({
     onMapClickEmpty,
     onSelectPlace,
+    onSelectOsmPoi,
+    onViewportChange,
     onProjectedPopupPointChange,
     onDraftRouteCoordsChange,
   });
@@ -207,10 +227,19 @@ export function ExploreMapCanvas({
     callbacksRef.current = {
       onMapClickEmpty,
       onSelectPlace,
+      onSelectOsmPoi,
+      onViewportChange,
       onProjectedPopupPointChange,
       onDraftRouteCoordsChange,
     };
-  }, [onMapClickEmpty, onSelectPlace, onProjectedPopupPointChange, onDraftRouteCoordsChange]);
+  }, [
+    onMapClickEmpty,
+    onSelectPlace,
+    onSelectOsmPoi,
+    onViewportChange,
+    onProjectedPopupPointChange,
+    onDraftRouteCoordsChange,
+  ]);
 
   const selectedPinCoordsRef = useRef(selectedPinCoords);
   useEffect(() => {
@@ -306,6 +335,27 @@ export function ExploreMapCanvas({
     placesRef.current = places;
   }, [places]);
 
+  const osmPoisGeoJson = useMemo<FeatureCollection<Point>>(() => {
+    return {
+      type: 'FeatureCollection',
+      features: osmPois.map((poi) => ({
+        type: 'Feature',
+        properties: {
+          id: poi.id,
+          nome: poi.nome,
+          typeLabel: poi.typeLabel,
+          pinColor: poi.pinColor,
+        },
+        geometry: { type: 'Point', coordinates: [poi.lon, poi.lat] },
+      })),
+    };
+  }, [osmPois]);
+
+  const osmPoisRef = useRef(osmPois);
+  useEffect(() => {
+    osmPoisRef.current = osmPois;
+  }, [osmPois]);
+
   const routesGeoJson = useMemo<FeatureCollection<LineString>>(() => {
     return {
       type: 'FeatureCollection',
@@ -320,6 +370,7 @@ export function ExploreMapCanvas({
     subdivisionsGeoJson,
     citiesGeoJson,
     placesGeoJson,
+    osmPoisGeoJson,
     routesGeoJson,
   });
   useEffect(() => {
@@ -328,14 +379,23 @@ export function ExploreMapCanvas({
       subdivisionsGeoJson,
       citiesGeoJson,
       placesGeoJson,
+      osmPoisGeoJson,
       routesGeoJson,
     };
-  }, [countriesGeoJson, subdivisionsGeoJson, citiesGeoJson, placesGeoJson, routesGeoJson]);
+  }, [
+    countriesGeoJson,
+    subdivisionsGeoJson,
+    citiesGeoJson,
+    placesGeoJson,
+    osmPoisGeoJson,
+    routesGeoJson,
+  ]);
 
   const togglesRef = useRef({
     baseMode,
     showMyCountries,
     showPlaces,
+    showOsmPois,
     showRoutes,
     showTerrain,
     show3dBuildings,
@@ -346,6 +406,7 @@ export function ExploreMapCanvas({
       baseMode,
       showMyCountries,
       showPlaces,
+      showOsmPois,
       showRoutes,
       showTerrain,
       show3dBuildings,
@@ -355,6 +416,7 @@ export function ExploreMapCanvas({
     baseMode,
     showMyCountries,
     showPlaces,
+    showOsmPois,
     showRoutes,
     showTerrain,
     show3dBuildings,
@@ -840,6 +902,49 @@ export function ExploreMapCanvas({
           });
         }
 
+        // POIs do OpenStreetMap sob demanda (abaixo dos pins salvos do usuário)
+        if (!map.getSource('atlas-osm-pois-src')) {
+          map.addSource('atlas-osm-pois-src', {
+            type: 'geojson',
+            data: dataRef.current.osmPoisGeoJson,
+          });
+          const osmVis = togglesRef.current.showOsmPois ? 'visible' : 'none';
+          map.addLayer({
+            id: 'atlas-osm-pois-circle',
+            type: 'circle',
+            source: 'atlas-osm-pois-src',
+            minzoom: 10,
+            layout: { visibility: osmVis },
+            paint: {
+              'circle-radius': 6,
+              'circle-color': ['coalesce', ['get', 'pinColor'], '#1F6F78'],
+              'circle-stroke-color': '#FFFFFF',
+              'circle-stroke-width': 1.75,
+              'circle-opacity': 0.92,
+            },
+          });
+          map.addLayer({
+            id: 'atlas-osm-pois-label',
+            type: 'symbol',
+            source: 'atlas-osm-pois-src',
+            minzoom: 11.5,
+            layout: {
+              visibility: osmVis,
+              'text-field': ['get', 'nome'],
+              'text-size': 11,
+              'text-offset': [0, 1.15],
+              'text-anchor': 'top',
+              'text-max-width': 10,
+              'text-optional': true,
+            },
+            paint: {
+              'text-color': '#122427',
+              'text-halo-color': 'rgba(255, 255, 255, 0.92)',
+              'text-halo-width': 1.4,
+            },
+          });
+        }
+
         // Lugares / Pins com cluster automático e sprites diferenciados
         if (!map.getSource('atlas-places-src')) {
           registerDefaultPinImages(map);
@@ -934,7 +1039,43 @@ export function ExploreMapCanvas({
       }
     });
 
-    for (const layerId of ['places-clusters', 'places-unclustered']) {
+    const emitViewport = () => {
+      const b = map.getBounds();
+      callbacksRef.current.onViewportChange?.({
+        bounds: {
+          south: b.getSouth(),
+          west: b.getWest(),
+          north: b.getNorth(),
+          east: b.getEast(),
+        },
+        zoom: map.getZoom(),
+      });
+    };
+
+    map.on('click', 'atlas-osm-pois-circle', (e) => {
+      if (movingPlaceIdRef.current || drawingRouteRef.current) return;
+      const feature = e.features?.[0];
+      const id = feature?.properties?.id as string | undefined;
+      if (!id) return;
+      const found = osmPoisRef.current.find((p) => p.id === id);
+      if (found) callbacksRef.current.onSelectOsmPoi?.(found);
+    });
+
+    map.on('click', 'atlas-osm-pois-label', (e) => {
+      if (movingPlaceIdRef.current || drawingRouteRef.current) return;
+      const feature = e.features?.[0];
+      const id = feature?.properties?.id as string | undefined;
+      if (!id) return;
+      const found = osmPoisRef.current.find((p) => p.id === id);
+      if (found) callbacksRef.current.onSelectOsmPoi?.(found);
+    });
+
+    for (const layerId of [
+      'places-clusters',
+      'places-unclustered',
+      'atlas-osm-pois-circle',
+      'atlas-osm-pois-label',
+    ]) {
       map.on('mouseenter', layerId, () => {
         map.getCanvas().style.cursor = movingPlaceIdRef.current ? 'crosshair' : 'pointer';
       });
@@ -954,7 +1095,10 @@ export function ExploreMapCanvas({
       styleLoadedRef.current = true;
       setTileError(false);
       setLoadingMap(false);
+      emitViewport();
     });
+
+    map.on('moveend', emitViewport);
 
     map.on('zoom', () => {
       syncTerrainForCurrentZoom(map);
@@ -963,10 +1107,63 @@ export function ExploreMapCanvas({
     map.on('click', (e) => {
       if (drawingRouteRef.current) return;
       if (!movingPlaceIdRef.current) {
-        const features = map.queryRenderedFeatures(e.point, {
-          layers: ['places-clusters', 'places-unclustered'].filter((id) => map.getLayer(id)),
-        });
+        const hitLayers = [
+          'places-clusters',
+          'places-unclustered',
+          'atlas-osm-pois-circle',
+          'atlas-osm-pois-label',
+        ].filter((id) => map.getLayer(id));
+        const features = map.queryRenderedFeatures(e.point, { layers: hitLayers });
         if (features.length > 0) return;
+
+        // Verifica POIs e áreas naturais nativos do estilo vetorial próximos ao clique
+        const candidateLayers = (map.getStyle().layers ?? [])
+          .filter((l) => {
+            const lid = l.id.toLowerCase();
+            return (
+              l.type === 'symbol' &&
+              (lid.includes('poi') ||
+                lid.includes('park') ||
+                lid.includes('peak') ||
+                lid.includes('mountain') ||
+                lid.includes('water') ||
+                lid.includes('aerodrome') ||
+                lid.includes('airport'))
+            );
+          })
+          .map((l) => l.id);
+
+        if (candidateLayers.length > 0) {
+          const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+            [e.point.x - 8, e.point.y - 8],
+            [e.point.x + 8, e.point.y + 8],
+          ];
+          const vectorPois = map.queryRenderedFeatures(box, { layers: candidateLayers });
+          const firstWithName = vectorPois.find((f) => {
+            const props = f.properties as Record<string, unknown> | undefined;
+            return Boolean(props?.['name:pt'] || props?.name);
+          });
+          if (firstWithName) {
+            const props = (firstWithName.properties ?? {}) as Record<string, unknown>;
+            const title = String(props['name:pt'] || props.name || '').trim();
+            const cls = classifyOsmTags({
+              className: typeof props.class === 'string' ? props.class : undefined,
+              subclass: typeof props.subclass === 'string' ? props.subclass : undefined,
+            });
+            const geomCoords =
+              firstWithName.geometry.type === 'Point'
+                ? (firstWithName.geometry.coordinates as [number, number])
+                : null;
+            callbacksRef.current.onMapClickEmpty({
+              lat: Number((geomCoords ? geomCoords[1] : e.lngLat.lat).toFixed(5)),
+              lon: Number((geomCoords ? geomCoords[0] : e.lngLat.lng).toFixed(5)),
+              title: title || undefined,
+              typeLabel: cls.typeLabel !== 'Local' ? cls.typeLabel : undefined,
+              suggestedCategory: cls.suggestedCategory,
+            });
+            return;
+          }
+        }
       }
       callbacksRef.current.onMapClickEmpty({
         lat: Number(e.lngLat.lat.toFixed(5)),
@@ -1046,6 +1243,14 @@ export function ExploreMapCanvas({
       placesGeoJson,
     );
   }, [places, placesGeoJson, styleLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoaded) return;
+    (map.getSource('atlas-osm-pois-src') as maplibregl.GeoJSONSource | undefined)?.setData(
+      osmPoisGeoJson,
+    );
+  }, [osmPoisGeoJson, styleLoaded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1179,6 +1384,13 @@ export function ExploreMapCanvas({
       }
     }
 
+    const osmPoisVis = showOsmPois ? 'visible' : 'none';
+    for (const id of ['atlas-osm-pois-circle', 'atlas-osm-pois-label']) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', osmPoisVis);
+      }
+    }
+
     const routesVis = showRoutes ? 'visible' : 'none';
     for (const id of ['atlas-routes-casing', 'atlas-routes-line']) {
       if (map.getLayer(id)) {
@@ -1251,6 +1463,7 @@ export function ExploreMapCanvas({
     baseMode,
     showMyCountries,
     showPlaces,
+    showOsmPois,
     showRoutes,
     showTerrain,
     show3dBuildings,

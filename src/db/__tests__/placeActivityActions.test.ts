@@ -222,4 +222,62 @@ describe('placeActivityActions (Pin ↔ Roteiro ↔ Despesa)', () => {
     expect(await testDb.places.get(saved.id)).toBeDefined();
     expect((await testDb.expenses.get(realExpId))?.origemPlaceId).toBe(saved.id);
   });
+
+  it('sincroniza cidade como visitada ao salvar local marcado como visitado (sem promover quando quero_conhecer)', async () => {
+    const testDb = await makeSeededDb();
+
+    await savePlace(
+      {
+        nome: 'Museu Frida Kahlo',
+        lat: 19.3551,
+        lon: -99.1625,
+        countryIso2: 'MX',
+        cityId: 'city-cdmx',
+        categoria: 'museu',
+        situacao: 'quero_conhecer',
+        prioridade: 'alta',
+        diasFecha: [],
+        links: [],
+      },
+      testDb,
+    );
+    expect((await testDb.cities.get('city-cdmx'))?.status).toBe('desejo');
+
+    await savePlace(
+      {
+        nome: 'Cataratas do Iguaçu',
+        lat: -25.6953,
+        lon: -54.4367,
+        countryIso2: 'BR',
+        cityName: 'Foz do Iguaçu',
+        categoria: 'parque_natureza',
+        situacao: 'visitado',
+        prioridade: 'imperdivel',
+        diasFecha: [],
+        links: [],
+      },
+      testDb,
+    );
+
+    const foz = (await testDb.cities.toArray()).find((c) => c.nome === 'Foz do Iguaçu');
+    expect(foz?.status).toBe('visitado');
+
+    // Cidade já 'explorado' (Rio de Janeiro) não é rebaixada para 'visitado'
+    await savePlace(
+      {
+        nome: 'Cristo Redentor',
+        lat: -22.9519,
+        lon: -43.2105,
+        countryIso2: 'BR',
+        cityId: 'city-rio',
+        categoria: 'monumento',
+        situacao: 'visitado',
+        prioridade: 'imperdivel',
+        diasFecha: [],
+        links: [],
+      },
+      testDb,
+    );
+    expect((await testDb.cities.get('city-rio'))?.status).toBe('explorado');
+  });
 });
