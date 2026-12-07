@@ -1,0 +1,126 @@
+:root {
+  color-scheme: light;
+
+  /* Superfícies e fundo — caderno de viagem elegante */
+  --bg-canvas-start: #f5f1e3;
+  --bg-canvas-end: #ecefe3;
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-card-solid: #fcfaf2;
+  --bg-card-hover: rgba(255, 255, 255, 0.94);
+  --bg-subtle: rgba(31, 111, 120, 0.06);
+  --border-card: #e4dec8;
+  --border-subtle: rgba(27, 45, 48, 0.1);
+
+  /* Sidebar verde-petróleo */
+  --sidebar-start: #1f6f78;
+  --sidebar-end: #16555c;
+  --sidebar-text: rgba(255, 255, 255, 0.9);
+  --sidebar-muted: rgba(255, 255, 255, 0.65);
+  --sidebar-pill-bg: #ffffff;
+  --sidebar-pill-text: #165a62;
+
+  /* Ações e destaques */
+  --primary: #165a62;
+  --primary-hover: #11464d;
+  --primary-foreground: #ffffff;
+  --accent-gold: #c5a567;
+  --accent-gold-soft: rgba(197, 165, 103, 0.35);
+
+  /* Texto */
+  --text-primary: #1b2d30;
+  --text-secondary: #435558;
+  --text-muted: #6b7c7e;
+
+  /* Tooltip escuro do mapa */
+  --map-tooltip-bg: #122427;
+  --map-tooltip-fg: #ffffff;
+
+  /* Cores de status no mapa (4 estados + hachuras acessíveis) */
+  --map-unvisited-bg: #c6d6d5;
+  --map-unvisited-hatch: #9fb8b8;
+  --map-wish-bg: #ebd8da;
+  --map-wish-stripe: #9e4b52;
+  --map-visited-bg: #d1a178;
+  --map-explored-bg: #aa6b44;
+  --map-explored-dot: #6c3b1e;
+
+  /* Chips de status e alertas */
+  --chip-planning-bg: #f4e1e4;
+  --chip-planning-fg: #7f3843;
+  --chip-idea-bg: #e7e5dc;
+  --chip-idea-fg: #515853;
+  --chip-reserved-bg: #dcebf0;
+  --chip-reserved-fg: #195568;
+  --chip-ongoing-bg: #e2eedc;
+  --chip-ongoing-fg: #2c5b2a;
+  --chip-done-bg: #e3ece5;
+  --chip-done-fg: #2b5c43;
+  --chip-cancelled-bg: #ebe6e6;
+  --chip-cancelled-fg: #6d5a5a;
+  --chip-alert-bg: #fae6ea;
+  --chip-alert-fg: #8c2e3b;
+
+  /* Sombras e raios */
+  --shadow-card: 0 8px 24px -12px rgba(22, 47, 51, 0.14), 0 1px 3px rgba(22, 47, 51, 0.06);
+  --shadow-elevated: 0 16px 36px -14px rgba(18, 36, 39, 0.22);
+  --radius-card: 18px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas-start: #0e1c1e;
+  --bg-canvas-end: #132528;
+  --bg-card: rgba(24, 43, 46, 0.84);
+  --bg-card-solid: #182b2e;
+  --bg-card-hover: rgba(31, 55, 59, 0.94);
+  --bg-subtle: rgba(154, 211, 216, 0.08);
+  --border-card: #284246;
+  --border-subtle: rgba(236, 232, 218, 0.12);
+
+  --sidebar-start: #12484f;
+  --sidebar-end: #0c353a;
+  --sidebar-text: rgba(245, 241, 227, 0.92);
+  --sidebar-muted: rgba(245, 241, 227, 0.62);
+  --sidebar-pill-bg: #f5f1e3;
+  --sidebar-pill-text: #12484f;
+
+  --primary: #27848f;
+  --primary-hover: #329ca8;
+  --primary-foreground: #ffffff;
+  --accent-gold: #d6b676;
+  --accent-gold-soft: rgba(214, 182, 118, 0.3);
+
+  --text-primary: #f2ede0;
+  --text-secondary: #c9d2cc;
+  --text-muted: #93a7a9;
+
+  --map-tooltip-bg: #081214;
+  --map-tooltip-fg: #f5f1e3;
+
+  --map-unvisited-bg: #294143;
+  --map-unvisited-hatch: #3b5b5e;
+  --map-wish-bg: #462a2e;
+  --map-wish-stripe: #c46d75;
+  --map-visited-bg: #b8845a;
+  --map-explored-bg: #945630;
+  --map-explored-dot: #d9a078;
+
+  --chip-planning-bg: rgba(220, 128, 142, 0.2);
+  --chip-planning-fg: #f2b4be;
+  --chip-idea-bg: rgba(200, 198, 184, 0.16);
+  --chip-idea-fg: #d5d2c5;
+  --chip-reserved-bg: rgba(96, 178, 204, 0.2);
+  --chip-reserved-fg: #9ed7eb;
+  --chip-ongoing-bg: rgba(117, 184, 108, 0.2);
+  --chip-ongoing-fg: #b2e2aa;
+  --chip-done-bg: rgba(98, 168, 130, 0.22);
+  --chip-done-fg: #a6dfc0;
+  --chip-cancelled-bg: rgba(160, 145, 145, 0.18);
+  --chip-cancelled-fg: #cbbdbd;
+  --chip-alert-bg: rgba(219, 92, 109, 0.22);
+  --chip-alert-fg: #f7aab4;
+
+  --shadow-card: 0 10px 28px -12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-elevated: 0 18px 40px -12px rgba(0, 0, 0, 0.6);
+}
